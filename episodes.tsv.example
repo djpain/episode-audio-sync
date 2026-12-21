@@ -1,2 +1,2 @@
-ep	target	src1	src2	out	subs	subs_ref	sync_args
-001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback
+ep	target	src1	src2	out	subs	subs_ref	sync_args	chapters_from
+001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback	src1

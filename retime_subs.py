@@ -51,7 +51,7 @@ def ass_time(t):
 
 
 class Mapper:
-    def __init__(self, plan):
+    def __init__(self, plan, strict=True):
         self.segs = []
         for s in plan.get('segments', []):
             if s.get('kind') != 'audio':
@@ -65,9 +65,30 @@ class Mapper:
         self.segs.sort()
         if not self.segs:
             raise ValueError('plan has no audio segments')
-        for x, y in zip(self.segs, self.segs[1:]):
-            if y[0] < x[1] - EPS:
-                raise ValueError('plan source segments overlap; cannot map subtitles')
+        if strict:
+            for x, y in zip(self.segs, self.segs[1:]):
+                if y[0] < x[1] - EPS:
+                    raise ValueError('plan source segments overlap; cannot map subtitles')
+
+    def map_point(self, t):
+        """Map one source time point to target time. Returns (target, status).
+
+        Points outside the mapped source range clamp to the nearest target end.
+        Points in removed source material snap to the following join.
+        status is None when the point is inside a segment."""
+        segs = self.segs
+        if t < segs[0][0] - EPS:
+            return segs[0][3], 'clamped: before source range'
+        if t > segs[-1][1] + EPS:
+            return segs[-1][4], 'clamped: after source range'
+        hits = self._hits(t)
+        if hits:
+            a, b, sp, t0, t1 = segs[hits[-1]]
+            return t0 + (min(max(t, a), b) - a) / sp, None
+        for i in range(len(segs) - 1):
+            if segs[i][1] < t < segs[i + 1][0]:
+                return segs[i + 1][3], 'snapped: in removed source material'
+        return segs[-1][4], 'clamped: after source range'
 
     def _hits(self, t):
         return [i for i, (a, b, *_) in enumerate(self.segs)

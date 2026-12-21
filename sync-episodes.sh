@@ -6,16 +6,18 @@
 #   sync-episodes.sh discover [discover.py options]
 #
 # Manifest ($ROOT/episodes.tsv unless --manifest): tab-separated columns
-#   ep <TAB> target <TAB> src1 <TAB> src2 [<TAB> out <TAB> subs <TAB> subs_ref <TAB> sync_args]
+#   ep <TAB> target <TAB> src1 <TAB> src2 [<TAB> out <TAB> subs <TAB> subs_ref <TAB> sync_args <TAB> chapters_from]
 # Empty src1 or src2 = that source is skipped. subs is a subtitle file timed to
 # the subs_ref source (src1, src2 or target; default src1) and is retimed to the target
 # timeline. sync_args is optional extra AutoSync flags for this episode
-# (for example: --reference-fallback). Relative paths resolve against the manifest directory. Out defaults
-# to <target dir>/Ep<ep>_merged.mkv.
+# (for example: --reference-fallback). chapters_from is the source whose
+# chapters are retimed to the target timeline (src1 or src2; default: keep the
+# target chapters). Relative paths resolve against the manifest directory. Out
+# defaults to <target dir>/Ep<ep>_merged.mkv.
 #
 # Stages per episode (markers .<stage>.done in the work dir):
-#   probe -> extract -> sync -> refine -> verify -> subs -> mux
-# A failed verify marks the episode NEEDS_REVIEW and skips subs and mux.
+#   probe -> extract -> sync -> refine -> verify -> subs -> chapters -> mux
+# A failed verify marks the episode NEEDS_REVIEW and skips subs, chapters and mux.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -28,7 +30,7 @@ FORCE=0
 STOP_AFTER=mux
 ONLY=""
 TIMEOUT=${TIMEOUT:-3600}
-STAGES=(probe extract sync refine verify subs mux)
+STAGES=(probe extract sync refine verify subs chapters mux)
 
 usage() { awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "${BASH_SOURCE[0]}"; }
 
@@ -86,7 +88,7 @@ wait_jobs() {
 }
 
 run_episode() {
-  local ep=$1 target=$2 src1=$3 src2=$4 out=$5 subs=$6 subs_ref=$7 sync_args=${8:-}
+  local ep=$1 target=$2 src1=$3 src2=$4 out=$5 subs=$6 subs_ref=$7 sync_args=${8:-} chapters_from=${9:-}
   local -a extra=()
   [[ -n $sync_args ]] && read -r -a extra <<< "$sync_args"
   DIR="$WORK/ep$ep"
@@ -103,6 +105,7 @@ run_episode() {
     echo "      src1=${src1:-<none>}  src2=${src2:-<none>}"
     echo "      subs=${subs:-<none>} (ref ${subs_ref:-src1}) out=$out work=$DIR"
     [[ -n $sync_args ]] && echo "      sync_args=$sync_args"
+    [[ -n $chapters_from ]] && echo "      chapters_from=$chapters_from"
     [[ -n $src1 ]] && "$PY" "$ROOT/pick_streams.py" src1 "$src1" | sed 's/^/      stream: /'
     [[ -n $src2 ]] && "$PY" "$ROOT/pick_streams.py" src2 "$src2" | sed 's/^/      stream: /'
     local done_list=""
@@ -128,7 +131,7 @@ run_episode() {
 
   if [[ $FORCE -eq 1 ]]; then
     rm -f "$DIR"/.*.done
-    rm -rf "$DIR"/out_* "$DIR"/fix_* "$DIR"/streams.tsv "$DIR"/subtitles.*
+    rm -rf "$DIR"/out_* "$DIR"/fix_* "$DIR"/streams.tsv "$DIR"/subtitles.* "$DIR"/chapters.ffmeta
   fi
 
   # ---- probe ------------------------------------------------------------
@@ -159,8 +162,8 @@ run_episode() {
     rm -f "$DIR/target_audio.mka"
     ffmpeg -v error -nostdin -n -i "$target" -map 0:a:0 -c copy "$DIR/target_audio.mka" \
       >> "$log" 2>&1 || { logline "target audio extract failed"; return 2; }
-    local jobs=() src label idx title
-    while IFS=$'\t' read -r src label idx title; do
+    local jobs=() src label idx desc otitle olang
+    while IFS=$'\t' read -r src label idx desc otitle olang; do
       [[ -z ${label:-} ]] && continue
       rm -f "$DIR/$label.mka"
       ( ffmpeg -v error -nostdin -n -i "$src" -map "0:a:$idx" -c:a flac "$DIR/$label.mka" ) \
@@ -247,6 +250,27 @@ run_episode() {
   fi
   past subs && { echo "ep$ep: stopped after subs"; return 0; }
 
+  # ---- chapters ---------------------------------------------------------
+  if ! stage_done chapters; then
+    logline "chapters (${chapters_from:-target})"
+    rm -f "$DIR/chapters.ffmeta"
+    if [[ -n $chapters_from && $chapters_from != target ]]; then
+      local cref=$chapters_from clabel="" l csrc
+      for l in "${LABELS[@]}"; do
+        if [[ $l == "$cref" || $l == "$cref"_* ]]; then clabel=$l; break; fi
+      done
+      if [[ -z $clabel ]]; then
+        logline "no audio label matches chapters_from=$cref (labels: ${LABELS[*]})"; return 2
+      fi
+      csrc=$(awk -F'\t' -v l="$clabel" '$2 == l {print $1; exit}' "$DIR/streams.tsv")
+      "$PY" "$ROOT/retime_chapters.py" "$DIR/fix_$clabel/plan.json" "$csrc" \
+        "$DIR/chapters.ffmeta" > "$DIR/chapters.log" 2>&1 \
+        || { logline "retime_chapters failed (see chapters.log)"; return 2; }
+    fi
+    mark chapters
+  fi
+  past chapters && { echo "ep$ep: stopped after chapters"; return 0; }
+
   # ---- mux --------------------------------------------------------------
   if ! stage_done mux; then
     logline "mux -> $out"
@@ -262,7 +286,7 @@ run_episode() {
       cmd+=(-i "$DIR/fix_$label/synced.flac")
       i=$((i + 1))
     done
-    local subs_file="" subs_idx=-1
+    local subs_file="" subs_idx=-1 chap_idx=-1
     if [[ -n $subs ]]; then
       subs_file="$DIR/subtitles.${subs##*.}"
       [[ -f $subs_file ]] || { logline "missing subtitle file: $subs_file"; return 2; }
@@ -270,18 +294,38 @@ run_episode() {
       cmd+=(-i "$subs_file")
       i=$((i + 1))
     fi
+    if [[ -s "$DIR/chapters.ffmeta" ]]; then
+      chap_idx=$i
+      cmd+=(-f ffmetadata -i "$DIR/chapters.ffmeta")
+      i=$((i + 1))
+    fi
     cmd+=(-map 0:v:0 -map 0:a:0)
     for ((j = 1; j <= ${#LABELS[@]}; j++)); do cmd+=(-map "${j}:a:0"); done
     if (( subs_idx >= 0 )); then cmd+=(-map "${subs_idx}:s:0"); fi
-    cmd+=(-c copy -map_chapters 0)
-    cmd+=(-metadata:s:a:0 title="$(basename -- "$target") original audio")
-    local k=1
+    cmd+=(-c copy)
+    if (( chap_idx >= 0 )); then cmd+=(-map_chapters "$chap_idx"); else cmd+=(-map_chapters 0); fi
+    local t_title t_lang
+    t_title=$(ffprobe -v error -select_streams a:0 -show_entries stream_tags=title \
+      -of default=nw=1:nk=1 "$target" | head -n 1 || true)
+    t_lang=$(ffprobe -v error -select_streams a:0 -show_entries stream_tags=language \
+      -of default=nw=1:nk=1 "$target" | head -n 1 || true)
+    [[ -z $t_title ]] && t_title="$(basename -- "$target") original audio"
+    [[ -z $t_lang ]] && t_lang=jpn
+    cmd+=(-metadata:s:a:0 title="$t_title" -metadata:s:a:0 language="$t_lang")
+    local k=1 sdesc stitle slang
     for label in "${LABELS[@]}"; do
-      title=$(awk -F'\t' -v l="$label" '$2 == l {print $4; exit}' "$DIR/streams.tsv")
-      cmd+=(-metadata:s:a:"$k" title="${title:-$label} (synced)")
+      sdesc=$(awk -F'\t' -v l="$label" '$2 == l {print $4; exit}' "$DIR/streams.tsv")
+      stitle=$(awk -F'\t' -v l="$label" '$2 == l {print $5; exit}' "$DIR/streams.tsv")
+      slang=$(awk -F'\t' -v l="$label" '$2 == l {print $6; exit}' "$DIR/streams.tsv")
+      if [[ -n $stitle ]]; then
+        cmd+=(-metadata:s:a:"$k" title="$stitle")
+      else
+        cmd+=(-metadata:s:a:"$k" title="${sdesc:-$label} (synced)")
+      fi
+      cmd+=(-metadata:s:a:"$k" language="${slang:-jpn}")
       k=$((k + 1))
     done
-    cmd+=(-metadata:s:a language=jpn -disposition:a:0 default)
+    cmd+=(-disposition:a:0 default)
     if (( subs_idx >= 0 )); then
       cmd+=(-metadata:s:s:0 language=eng
             -metadata:s:s:0 title="$(basename -- "$subs")"
@@ -323,7 +367,7 @@ for raw in open(sys.argv[1], encoding='utf-8-sig'):
     line = raw.rstrip('\r\n')
     if not line.strip():
         continue
-    cols = (line.split('\t') + [''] * 8)[:8]
+    cols = (line.split('\t') + [''] * 9)[:9]
     out = '\x1f'.join(c.strip() for c in cols) + '\n'
     sys.stdout.buffer.write(out.encode('utf-8'))
 PY
@@ -333,7 +377,7 @@ ok=0; review=0; failed=0; ran=0
 failed_eps=()
 
 for row in "${ROWS[@]}"; do
-  IFS=$'\x1f' read -r ep target src1 src2 out subs subs_ref sync_args <<< "$row"
+  IFS=$'\x1f' read -r ep target src1 src2 out subs subs_ref sync_args chapters_from <<< "$row"
   [[ -z ${ep:-} || $ep == ep || $ep == \#* ]] && continue
   ep=${ep#0}; ep=${ep#0}; [[ -z $ep ]] && ep=0
   if [[ -n $ONLY && -z ${WANT[$ep]:-} ]]; then continue; fi
@@ -341,7 +385,7 @@ for row in "${ROWS[@]}"; do
   out=$(resolve "${out:-}"); subs=$(resolve "${subs:-}")
   ran=$((ran + 1))
   set +e
-  run_episode "$(printf '%03d' "$ep")" "$target" "$src1" "$src2" "$out" "$subs" "${subs_ref:-}" "${sync_args:-}"
+  run_episode "$(printf '%03d' "$ep")" "$target" "$src1" "$src2" "$out" "$subs" "${subs_ref:-}" "${sync_args:-}" "${chapters_from:-}"
   rc=$?
   set -e
   case $rc in

@@ -16,8 +16,9 @@ For each episode, the script runs these stages in order:
 5. `verify`: check each synced FLAC against the target audio.
    On failure, the episode stops with `NEEDS_REVIEW`.
 6. `subs`: retime an optional subtitle file to the target timeline.
-7. `mux`: copy the target video, the original audio, the synced FLAC files and
-   the subtitles into a new MKV file.
+7. `chapters`: retime the chapters of one source file to the target timeline.
+8. `mux`: copy the target video, the original audio, the synced FLAC files,
+   the subtitles and the chapters into a new MKV file.
 
 The script writes a stage marker in `work/epNNN/` after each stage. A new run
 continues from the first missing marker.
@@ -89,6 +90,7 @@ episode. The columns are:
 | `subs` | Subtitle file. Leave empty to skip. |
 | `subs_ref` | Source that the subtitle file is timed to: `src1`, `src2` or `target`. Default: `src1`. |
 | `sync_args` | Optional extra AutoSync flags for this episode. Example: `--reference-fallback`. Leave empty to skip. |
+| `chapters_from` | Source whose chapters are retimed to the target timeline: `src1` or `src2`. Leave empty to keep the target chapters. |
 
 Relative paths are relative to the manifest folder. The script uses Python to
 parse the manifest, so empty columns stay empty.
@@ -96,8 +98,8 @@ parse the manifest, so empty columns stay empty.
 Example (`episodes.tsv.example`):
 
 ```
-ep	target	src1	src2	out	subs	subs_ref	sync_args
-001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback
+ep	target	src1	src2	out	subs	subs_ref	sync_args	chapters_from
+001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback	src1
 ```
 
 ### Make a draft manifest
@@ -142,7 +144,7 @@ this repository.
 Other options:
 
 - `--stop-after STAGE`: stop after `probe`, `extract`, `sync`, `refine`,
-  `verify`, `subs` or `mux`.
+  `verify`, `subs`, `chapters` or `mux`.
 - `--only 18,21`: run only these episodes.
 - `--force`: remove stage markers and generated audio and plans before a run.
 - `--help`: show the usage text.
@@ -172,6 +174,21 @@ MKV separately or the player uses a substitute font.
 
 The mux adds the subtitle stream with language `eng`, the subtitle file name
 as the title and default disposition.
+
+## Audio titles and chapters
+
+The mux copies each source stream's own title and language tag into the
+output. If a source stream has no title, the script uses `<description>
+(synced)`. If it has no language, the script uses `jpn`. The target audio
+stream keeps its own title if it has one; otherwise it uses `<target file
+name> original audio`.
+
+Set `chapters_from` to retime the chapters of one source file to the target
+timeline. The `chapters` stage maps each chapter start with the refined plan
+for that source (`work/epNNN/fix_<label>/plan.json`). A chapter point inside
+removed source material snaps to the join. The first chapter starts at 0 and
+the last chapter ends at the target duration. Chapter titles stay the same.
+If `chapters_from` is empty, the script keeps the target chapters.
 
 ## Check results
 
@@ -222,12 +239,15 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-15 unit tests passed on 2026-12-21:
+24 unit tests passed on 2026-12-21:
 
 - 12 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
   joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation, CLI
   round trip and unsupported format.
 - 3 tests for `refine_plan.py`: constant lag, speed drift and step split.
+- 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
+  clamping at both ends, snapping in removed material, chapter ends and
+  ffmetadata output.
 
 `tests/make_smoke_slice.sh` builds short slices from three files for a smoke
 test. On the test slice, all stages passed. The output had 6 streams: 1 video
