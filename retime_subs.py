@@ -66,9 +66,16 @@ class Mapper:
         if not self.segs:
             raise ValueError('plan has no audio segments')
         if strict:
-            for x, y in zip(self.segs, self.segs[1:]):
-                if y[0] < x[1] - EPS:
-                    raise ValueError('plan source segments overlap; cannot map subtitles')
+            for i, (x, y) in enumerate(zip(self.segs, self.segs[1:])):
+                overlap = x[1] - y[0]
+                if overlap > EPS:
+                    if overlap > 0.05:
+                        raise ValueError('plan source segments overlap; cannot map subtitles')
+                    # Small overlap from refine fit jitter: resolves to the
+                    # later segment, matching map_point's rule.
+                    a, b, sp, t0, t1 = x
+                    b = y[0]
+                    self.segs[i] = (a, b, sp, t0, t0 + (b - a) / sp)
 
     def map_point(self, t):
         """Map one source time point to target time. Returns (target, status).

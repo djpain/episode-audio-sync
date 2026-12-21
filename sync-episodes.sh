@@ -7,9 +7,10 @@
 #
 # Manifest ($ROOT/episodes.tsv unless --manifest): tab-separated columns
 #   ep <TAB> target <TAB> src1 <TAB> src2 [<TAB> out <TAB> subs <TAB> subs_ref <TAB> sync_args <TAB> chapters_from]
-# Empty src1 or src2 = that source is skipped. subs is a subtitle file timed to
-# the subs_ref source (src1, src2 or target; default src1) and is retimed to the target
-# timeline. sync_args is optional extra AutoSync flags for this episode
+# Empty src1 or src2 = that source is skipped. subs is a subtitle file or a file
+# with one embedded text subtitle stream, timed to the subs_ref source (src1,
+# src2 or target; default src1) and is retimed to the target timeline. sync_args
+# is optional extra AutoSync flags for this episode
 # (for example: --reference-fallback). chapters_from is the source whose
 # chapters are retimed to the target timeline (src1 or src2; default: keep the
 # target chapters). Relative paths resolve against the manifest directory. Out
@@ -131,7 +132,8 @@ run_episode() {
 
   if [[ $FORCE -eq 1 ]]; then
     rm -f "$DIR"/.*.done
-    rm -rf "$DIR"/out_* "$DIR"/fix_* "$DIR"/streams.tsv "$DIR"/subtitles.* "$DIR"/chapters.ffmeta
+    rm -rf "$DIR"/out_* "$DIR"/fix_* "$DIR"/streams.tsv "$DIR"/subtitles.* "$DIR"/chapters.ffmeta \
+      "$DIR"/subtitle_src.* "$DIR"/subtitle.meta "$DIR"/fonts "$DIR"/fonts.tsv
   fi
 
   # ---- probe ------------------------------------------------------------
@@ -227,13 +229,22 @@ run_episode() {
   # ---- subs -------------------------------------------------------------
   if ! stage_done subs; then
     logline "subtitles (${subs:-none} ref=${subs_ref:-src1})"
+    rm -f "$DIR"/subtitles.* "$DIR"/subtitle_src.* "$DIR"/subtitle.meta "$DIR"/fonts.tsv
+    rm -rf "$DIR"/fonts
     if [[ -n $subs ]]; then
-      local ref=${subs_ref:-src1} ref_label="" l ext
-      ext=".${subs##*.}"
-      rm -f "$DIR"/subtitles.*
+      local ref=${subs_ref:-src1} ref_label="" l ext s_in="$subs"
+      case "${subs,,}" in
+        *.srt|*.ass|*.ssa)
+          ext=".${subs##*.}" ;;
+        *)
+          "$PY" "$ROOT/extract_subs.py" "$subs" "$DIR" > "$DIR/subtitle_src.log" 2>&1 \
+            || { logline "subtitle extract failed (see subtitle_src.log)"; return 2; }
+          IFS=$'\t' read -r _ _ ext < "$DIR/subtitle.meta"
+          s_in="$DIR/subtitle_src$ext" ;;
+      esac
       if [[ $ref == target ]]; then
         # Subtitles already timed to the target video: use them as they are.
-        cp -- "$subs" "$DIR/subtitles$ext" || { logline "subtitle copy failed"; return 2; }
+        cp -- "$s_in" "$DIR/subtitles$ext" || { logline "subtitle copy failed"; return 2; }
       else
         for l in "${LABELS[@]}"; do
           if [[ $l == "$ref" || $l == "$ref"_* ]]; then ref_label=$l; break; fi
@@ -241,7 +252,7 @@ run_episode() {
         if [[ -z $ref_label ]]; then
           logline "no audio label matches subs_ref=$ref (labels: ${LABELS[*]})"; return 2
         fi
-        "$PY" "$ROOT/retime_subs.py" "$DIR/fix_$ref_label/plan.json" "$subs" \
+        "$PY" "$ROOT/retime_subs.py" "$DIR/fix_$ref_label/plan.json" "$s_in" \
           "$DIR/subtitles$ext" > "$DIR/subs.log" 2>&1 \
           || { logline "retime_subs failed (see subs.log)"; return 2; }
       fi
@@ -286,9 +297,12 @@ run_episode() {
       cmd+=(-i "$DIR/fix_$label/synced.flac")
       i=$((i + 1))
     done
-    local subs_file="" subs_idx=-1 chap_idx=-1
+    local subs_file="" subs_idx=-1 chap_idx=-1 sub_ext=""
     if [[ -n $subs ]]; then
-      subs_file="$DIR/subtitles.${subs##*.}"
+      if [[ -f "$DIR/subtitle.meta" ]]; then
+        IFS=$'\t' read -r _ _ sub_ext < "$DIR/subtitle.meta" || true
+      fi
+      subs_file="$DIR/subtitles${sub_ext:-.${subs##*.}}"
       [[ -f $subs_file ]] || { logline "missing subtitle file: $subs_file"; return 2; }
       subs_idx=$i
       cmd+=(-i "$subs_file")
@@ -327,9 +341,20 @@ run_episode() {
     done
     cmd+=(-disposition:a:0 default)
     if (( subs_idx >= 0 )); then
-      cmd+=(-metadata:s:s:0 language=eng
-            -metadata:s:s:0 title="$(basename -- "$subs")"
+      local s_title="" s_lang="" fname fmime nfont=0
+      if [[ -f "$DIR/subtitle.meta" ]]; then
+        IFS=$'\t' read -r s_title s_lang _ < "$DIR/subtitle.meta" || true
+      fi
+      cmd+=(-metadata:s:s:0 language="${s_lang:-eng}"
+            -metadata:s:s:0 title="${s_title:-$(basename -- "$subs")}"
             -disposition:s:0 default)
+      if [[ -s "$DIR/fonts.tsv" ]]; then
+        while IFS=$'\t' read -r fname fmime; do
+          [[ -z $fname ]] && continue
+          cmd+=(-attach "$DIR/fonts/$fname" -metadata:s:t:$nfont mimetype="$fmime")
+          nfont=$((nfont + 1))
+        done < "$DIR/fonts.tsv"
+      fi
     fi
     cmd+=("$part")
     if ! "${cmd[@]}" >> "$log" 2>&1; then

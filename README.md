@@ -15,7 +15,8 @@ For each episode, the script runs these stages in order:
    Then correct the plan and render a new FLAC file.
 5. `verify`: check each synced FLAC against the target audio.
    On failure, the episode stops with `NEEDS_REVIEW`.
-6. `subs`: retime an optional subtitle file to the target timeline.
+6. `subs`: retime an optional subtitle file to the target timeline. The
+   subtitle can also come from a video file that has one text subtitle stream.
 7. `chapters`: retime the chapters of one source file to the target timeline.
 8. `mux`: copy the target video, the original audio, the synced FLAC files,
    the subtitles and the chapters into a new MKV file.
@@ -87,7 +88,7 @@ episode. The columns are:
 | `src1` | First source file. Leave empty to skip. |
 | `src2` | Second source file. Leave empty to skip. |
 | `out` | Output file. Leave empty for `<target folder>/Ep<ep>_merged.mkv`. |
-| `subs` | Subtitle file. Leave empty to skip. |
+| `subs` | Subtitle file, or a video file with one embedded text subtitle stream. Leave empty to skip. |
 | `subs_ref` | Source that the subtitle file is timed to: `src1`, `src2` or `target`. Default: `src1`. |
 | `sync_args` | Optional extra AutoSync flags for this episode. Example: `--reference-fallback`. Leave empty to skip. |
 | `chapters_from` | Source whose chapters are retimed to the target timeline: `src1` or `src2`. Leave empty to keep the target chapters. |
@@ -155,6 +156,12 @@ The `subs` column is optional. The subtitle file must be timed to one source.
 Set `subs_ref` to that source: `src1`, `src2` or `target`. If it is `target`,
 the script copies the subtitle file unchanged. The default is `src1`.
 
+`subs` can be a subtitle file (`.srt`, `.ass`, `.ssa`) or another file with
+one embedded text subtitle stream. For an embedded stream, `extract_subs.py`
+copies only the subtitle stream to the work folder and saves its font
+attachments. If the file has more than one subtitle stream, the stage stops
+with an error. Bitmap subtitle streams are not supported.
+
 The `subs` stage runs `retime_subs.py` with the refined plan for that source
 (`work/epNNN/fix_<label>/plan.json`). It maps each cue start and end from the
 source timeline to the target timeline. It handles removed source sections in
@@ -168,12 +175,15 @@ these ways:
 
 Supported input formats are `.srt`, `.ass` and `.ssa`. The `subs` stage keeps
 the format. For `.ass` and `.ssa`, it changes only the Start and End fields of
-`Dialogue:` lines. All other lines stay byte-for-byte the same. It does not
-attach fonts. If the subtitle uses custom fonts, attach the font files to the
-MKV separately or the player uses a substitute font.
+`Dialogue:` lines. All other lines stay byte-for-byte the same. For an
+embedded subtitle stream, the mux also attaches the source font attachments
+with their original file names and mimetypes. For a separate subtitle file it
+does not attach fonts. If the subtitle uses custom fonts, attach the font
+files to the MKV separately or the player uses a substitute font.
 
-The mux adds the subtitle stream with language `eng`, the subtitle file name
-as the title and default disposition.
+The mux copies the source subtitle stream's own title and language tags when
+it has them. Otherwise it uses the subtitle file name and `eng`. The subtitle
+stream has default disposition.
 
 ## Audio titles and chapters
 
@@ -239,11 +249,11 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-24 unit tests passed on 2026-12-21:
+26 unit tests passed on 2026-12-21:
 
-- 12 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
+- 14 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
   joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation, CLI
-  round trip and unsupported format.
+  round trip and unsupported format, plus small and large source overlaps.
 - 3 tests for `refine_plan.py`: constant lag, speed drift and step split.
 - 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
   clamping at both ends, snapping in removed material, chapter ends and

@@ -70,6 +70,32 @@ class MapperTest(unittest.TestCase):
         self.assertIsNone(res)
         self.assertIn('dropped', why)
 
+    def test_small_source_overlap_resolves_to_later_segment(self):
+        plan = {'segments': [
+            {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
+             'source_start': 0.0, 'speed': 1.0},
+            {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
+             'source_start': 9.98, 'speed': 1.0},
+        ]}
+        m = rs.Mapper(plan)
+        res, why = m.map_interval(9.99, 10.05)
+        self.assertIsNone(why)
+        ts, te, status = res
+        self.assertAlmostEqual(ts, 10.01, places=3)
+        self.assertAlmostEqual(te, 10.07, places=3)
+        self.assertIsNone(status)
+        self.assertAlmostEqual(m.map_point(9.99)[0], 10.01, places=3)
+
+    def test_large_source_overlap_still_rejected(self):
+        plan = {'segments': [
+            {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
+             'source_start': 0.0, 'speed': 1.0},
+            {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
+             'source_start': 9.0, 'speed': 1.0},
+        ]}
+        with self.assertRaises(ValueError):
+            rs.Mapper(plan)
+
     def test_end_clamped_after_source_end(self):
         res, why = self.m.map_interval(30.0, 40.0)
         self.assertIsNone(why)
