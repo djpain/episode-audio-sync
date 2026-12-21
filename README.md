@@ -88,6 +88,7 @@ episode. The columns are:
 | `out` | Output file. Leave empty for `<target folder>/Ep<ep>_merged.mkv`. |
 | `subs` | Subtitle file. Leave empty to skip. |
 | `subs_ref` | Source that the subtitle file is timed to: `src1`, `src2` or `target`. Default: `src1`. |
+| `sync_args` | Optional extra AutoSync flags for this episode. Example: `--reference-fallback`. Leave empty to skip. |
 
 Relative paths are relative to the manifest folder. The script uses Python to
 parse the manifest, so empty columns stay empty.
@@ -95,8 +96,8 @@ parse the manifest, so empty columns stay empty.
 Example (`episodes.tsv.example`):
 
 ```
-ep	target	src1	src2	out	subs	subs_ref
-001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1
+ep	target	src1	src2	out	subs	subs_ref	sync_args
+001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback
 ```
 
 ### Make a draft manifest

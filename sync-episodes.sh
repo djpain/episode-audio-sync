@@ -6,10 +6,11 @@
 #   sync-episodes.sh discover [discover.py options]
 #
 # Manifest ($ROOT/episodes.tsv unless --manifest): tab-separated columns
-#   ep <TAB> target <TAB> src1 <TAB> src2 [<TAB> out <TAB> subs <TAB> subs_ref]
+#   ep <TAB> target <TAB> src1 <TAB> src2 [<TAB> out <TAB> subs <TAB> subs_ref <TAB> sync_args]
 # Empty src1 or src2 = that source is skipped. subs is a subtitle file timed to
 # the subs_ref source (src1, src2 or target; default src1) and is retimed to the target
-# timeline. Relative paths resolve against the manifest directory. Out defaults
+# timeline. sync_args is optional extra AutoSync flags for this episode
+# (for example: --reference-fallback). Relative paths resolve against the manifest directory. Out defaults
 # to <target dir>/Ep<ep>_merged.mkv.
 #
 # Stages per episode (markers .<stage>.done in the work dir):
@@ -85,7 +86,9 @@ wait_jobs() {
 }
 
 run_episode() {
-  local ep=$1 target=$2 src1=$3 src2=$4 out=$5 subs=$6 subs_ref=$7
+  local ep=$1 target=$2 src1=$3 src2=$4 out=$5 subs=$6 subs_ref=$7 sync_args=${8:-}
+  local -a extra=()
+  [[ -n $sync_args ]] && read -r -a extra <<< "$sync_args"
   DIR="$WORK/ep$ep"
   mkdir -p "$DIR"
   local log="$DIR/run.log"
@@ -99,6 +102,7 @@ run_episode() {
     echo "ep$ep: target=$target"
     echo "      src1=${src1:-<none>}  src2=${src2:-<none>}"
     echo "      subs=${subs:-<none>} (ref ${subs_ref:-src1}) out=$out work=$DIR"
+    [[ -n $sync_args ]] && echo "      sync_args=$sync_args"
     [[ -n $src1 ]] && "$PY" "$ROOT/pick_streams.py" src1 "$src1" | sed 's/^/      stream: /'
     [[ -n $src2 ]] && "$PY" "$ROOT/pick_streams.py" src2 "$src2" | sed 's/^/      stream: /'
     local done_list=""
@@ -176,6 +180,7 @@ run_episode() {
       rm -rf "$DIR/out_$label"
       ( timeout "$TIMEOUT" "$AUTOSYNC" --audio "$DIR/$label.mka" --audio-stream 0 \
           --reference "$DIR/target_audio.mka" --audio-only \
+          ${extra[@]+"${extra[@]}"} \
           --out "$DIR/out_$label" ) > "$DIR/out_$label.log" 2>&1 &
       jobs+=("$!:sync_$label")
     done
@@ -192,7 +197,8 @@ run_episode() {
       || { logline "refine_plan.py failed"; return 2; }
     local jobs=() label
     for label in "${LABELS[@]}"; do
-      ( timeout "$TIMEOUT" "$AUTOSYNC" --render-plan "$DIR/fix_$label/plan.json" ) \
+      ( timeout "$TIMEOUT" "$AUTOSYNC" --render-plan "$DIR/fix_$label/plan.json" \
+          ${extra[@]+"${extra[@]}"} ) \
         > "$DIR/fix_$label.log" 2>&1 &
       jobs+=("$!:render_$label")
     done
@@ -317,7 +323,7 @@ for raw in open(sys.argv[1], encoding='utf-8-sig'):
     line = raw.rstrip('\r\n')
     if not line.strip():
         continue
-    cols = (line.split('\t') + [''] * 7)[:7]
+    cols = (line.split('\t') + [''] * 8)[:8]
     out = '\x1f'.join(c.strip() for c in cols) + '\n'
     sys.stdout.buffer.write(out.encode('utf-8'))
 PY
@@ -327,7 +333,7 @@ ok=0; review=0; failed=0; ran=0
 failed_eps=()
 
 for row in "${ROWS[@]}"; do
-  IFS=$'\x1f' read -r ep target src1 src2 out subs subs_ref <<< "$row"
+  IFS=$'\x1f' read -r ep target src1 src2 out subs subs_ref sync_args <<< "$row"
   [[ -z ${ep:-} || $ep == ep || $ep == \#* ]] && continue
   ep=${ep#0}; ep=${ep#0}; [[ -z $ep ]] && ep=0
   if [[ -n $ONLY && -z ${WANT[$ep]:-} ]]; then continue; fi
@@ -335,7 +341,7 @@ for row in "${ROWS[@]}"; do
   out=$(resolve "${out:-}"); subs=$(resolve "${subs:-}")
   ran=$((ran + 1))
   set +e
-  run_episode "$(printf '%03d' "$ep")" "$target" "$src1" "$src2" "$out" "$subs" "${subs_ref:-}"
+  run_episode "$(printf '%03d' "$ep")" "$target" "$src1" "$src2" "$out" "$subs" "${subs_ref:-}" "${sync_args:-}"
   rc=$?
   set -e
   case $rc in
