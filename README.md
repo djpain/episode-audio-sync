@@ -87,7 +87,7 @@ episode. The columns are:
 | `src2` | Second source file. Leave empty to skip. |
 | `out` | Output file. Leave empty for `<target folder>/Ep<ep>_merged.mkv`. |
 | `subs` | Subtitle file. Leave empty to skip. |
-| `subs_ref` | Source that the subtitle file is timed to: `src1` or `src2`. Default: `src1`. |
+| `subs_ref` | Source that the subtitle file is timed to: `src1`, `src2` or `target`. Default: `src1`. |
 
 Relative paths are relative to the manifest folder. The script uses Python to
 parse the manifest, so empty columns stay empty.
@@ -149,7 +149,8 @@ Other options:
 ## Subtitles
 
 The `subs` column is optional. The subtitle file must be timed to one source.
-Set `subs_ref` to that source: `src1` or `src2`. The default is `src1`.
+Set `subs_ref` to that source: `src1`, `src2` or `target`. If it is `target`,
+the script copies the subtitle file unchanged. The default is `src1`.
 
 The `subs` stage runs `retime_subs.py` with the refined plan for that source
 (`work/epNNN/fix_<label>/plan.json`). It maps each cue start and end from the

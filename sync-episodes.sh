@@ -8,7 +8,7 @@
 # Manifest ($ROOT/episodes.tsv unless --manifest): tab-separated columns
 #   ep <TAB> target <TAB> src1 <TAB> src2 [<TAB> out <TAB> subs <TAB> subs_ref]
 # Empty src1 or src2 = that source is skipped. subs is a subtitle file timed to
-# the subs_ref source (src1 or src2; default src1) and is retimed to the target
+# the subs_ref source (src1, src2 or target; default src1) and is retimed to the target
 # timeline. Relative paths resolve against the manifest directory. Out defaults
 # to <target dir>/Ep<ep>_merged.mkv.
 #
@@ -220,17 +220,22 @@ run_episode() {
     logline "subtitles (${subs:-none} ref=${subs_ref:-src1})"
     if [[ -n $subs ]]; then
       local ref=${subs_ref:-src1} ref_label="" l ext
-      for l in "${LABELS[@]}"; do
-        if [[ $l == "$ref" || $l == "$ref"_* ]]; then ref_label=$l; break; fi
-      done
-      if [[ -z $ref_label ]]; then
-        logline "no audio label matches subs_ref=$ref (labels: ${LABELS[*]})"; return 2
-      fi
       ext=".${subs##*.}"
       rm -f "$DIR"/subtitles.*
-      "$PY" "$ROOT/retime_subs.py" "$DIR/fix_$ref_label/plan.json" "$subs" \
-        "$DIR/subtitles$ext" > "$DIR/subs.log" 2>&1 \
-        || { logline "retime_subs failed (see subs.log)"; return 2; }
+      if [[ $ref == target ]]; then
+        # Subtitles already timed to the target video: use them as they are.
+        cp -- "$subs" "$DIR/subtitles$ext" || { logline "subtitle copy failed"; return 2; }
+      else
+        for l in "${LABELS[@]}"; do
+          if [[ $l == "$ref" || $l == "$ref"_* ]]; then ref_label=$l; break; fi
+        done
+        if [[ -z $ref_label ]]; then
+          logline "no audio label matches subs_ref=$ref (labels: ${LABELS[*]})"; return 2
+        fi
+        "$PY" "$ROOT/retime_subs.py" "$DIR/fix_$ref_label/plan.json" "$subs" \
+          "$DIR/subtitles$ext" > "$DIR/subs.log" 2>&1 \
+          || { logline "retime_subs failed (see subs.log)"; return 2; }
+      fi
     fi
     mark subs
   fi
