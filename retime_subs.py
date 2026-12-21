@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Retime a subtitle file from a source edition to the target timeline.
+
+Usage: retime_subs.py PLAN IN_SUBS OUT_SUBS
+
+PLAN is a refined AutoSync plan.json (target time -> source audio time).
+Each audio segment maps source time s to target time
+    target = target_start + (s - source_start) / speed
+for s in [source_start, source_start + speed * (target_end - target_start)].
+
+Cues are mapped through the plan. A cue that crosses a removed source
+interval is clipped at the join. A cue fully inside removed material is
+dropped. Supported inputs: .srt, .ass, .ssa. The output keeps the input
+format. ASS/SSA keep all non-Dialogue lines byte-for-byte.
+"""
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+EPS = 0.002
+
+
+def parse_clock(s):
+    s = s.strip().replace(',', '.')
+    parts = s.split(':')
+    if len(parts) == 3:
+        h, m, sec = parts
+    elif len(parts) == 2:
+        h, m, sec = '0', parts[0], parts[1]
+    else:
+        raise ValueError(f'bad time: {s!r}')
+    return int(h) * 3600 + int(m) * 60 + float(sec)
+
+
+def srt_time(t):
+    ms = max(0, int(round(t * 1000)))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f'{h:02d}:{m:02d}:{s:02d},{ms:03d}'
+
+
+def ass_time(t):
+    cs = max(0, int(round(t * 100)))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f'{h}:{m:02d}:{s:02d}.{cs:02d}'
+
+
+class Mapper:
+    def __init__(self, plan):
+        self.segs = []
+        for s in plan.get('segments', []):
+            if s.get('kind') != 'audio':
+                continue
+            sp = float(s['speed'])
+            t0 = float(s['target_start'])
+            t1 = float(s['target_end'])
+            a = float(s['source_start'])
+            b = a + (t1 - t0) * sp
+            self.segs.append((a, b, sp, t0, t1))
+        self.segs.sort()
+        if not self.segs:
+            raise ValueError('plan has no audio segments')
+        for x, y in zip(self.segs, self.segs[1:]):
+            if y[0] < x[1] - EPS:
+                raise ValueError('plan source segments overlap; cannot map subtitles')
+
+    def _hits(self, t):
+        return [i for i, (a, b, *_) in enumerate(self.segs)
+                if a - EPS <= t <= b + EPS]
+
+    def map_interval(self, s, e):
+        """Return ((target_start, target_end, status|None), None) or (None, reason)."""
+        segs = self.segs
+        if s < segs[0][0] - EPS:
+            if e <= segs[0][0] + EPS:
+                return None, 'dropped: before source range'
+            i = 0
+            ts = segs[0][3]
+            st = 'clipped: starts before source range'
+        else:
+            hits = self._hits(s)
+            if hits:
+                i = hits[-1]
+                a, b, sp, t0, t1 = segs[i]
+                ts = t0 + (min(max(s, a), b) - a) / sp
+                st = None
+            else:
+                nxt = next((k for k, (a, b, *_) in enumerate(segs) if a > s), None)
+                if nxt is None:
+                    return None, 'dropped: after source range'
+                i = nxt
+                ts = segs[i][3]
+                st = 'clipped: start in removed source'
+
+        if e < segs[0][0] - EPS:
+            return None, 'dropped: before source range'
+        if e > segs[-1][1] + EPS:
+            j = len(segs) - 1
+            te = segs[j][4]
+            et = 'clipped: end after source range'
+        else:
+            hits = self._hits(e)
+            if hits:
+                j = hits[0]
+                a, b, sp, t0, t1 = segs[j]
+                te = t0 + (min(max(e, a), b) - a) / sp
+                et = None
+            else:
+                nxt = next((k for k, (a, b, *_) in enumerate(segs) if a > e), None)
+                if nxt is None or nxt == 0:
+                    return None, 'dropped: before source range'
+                j = nxt - 1
+                te = segs[j][4]
+                et = 'clipped: end in removed source'
+
+        if j > i:
+            gap = any(segs[k][0] > segs[k - 1][1] + EPS for k in range(i + 1, j + 1))
+            if gap:
+                te = segs[i][4]
+                j = i
+                et = 'clipped: crosses source cut'
+        elif j < i:
+            return None, 'dropped: end before start'
+
+        if te - ts <= 0.004:
+            return None, 'dropped: zero duration after mapping'
+        status = '; '.join(x for x in (st, et) if x) or None
+        return (ts, te, status), None
+
+
+SRT_TIME = r'\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}'
+SRT_LINE = re.compile(r'^(\s*)(' + SRT_TIME + r')(\s*-->\s*)(' + SRT_TIME + r')(.*)$')
+
+
+def retime_srt(text, mapper):
+    blocks = re.split(r'(\r?\n\s*\r?\n)', text)
+    out = []
+    report = []
+    cue_no = 0
+    kept = 0
+    i = 0
+    while i < len(blocks):
+        blk = blocks[i]
+        sep = blocks[i + 1] if i + 1 < len(blocks) else ''
+        i += 2
+        lines = blk.splitlines()
+        tline = None
+        tm = None
+        for k, line in enumerate(lines):
+            m = SRT_LINE.match(line)
+            if m:
+                tline, tm = k, m
+                break
+        if tline is None:
+            out.append(blk)
+            if sep:
+                out.append(sep)
+            continue
+        cue_no += 1
+        s = parse_clock(tm.group(2))
+        e = parse_clock(tm.group(4))
+        res, why = mapper.map_interval(s, e)
+        if res is None:
+            report.append(dict(cue=cue_no, source_start=s, source_end=e, action=why))
+            continue
+        ts, te, status = res
+        if status:
+            report.append(dict(cue=cue_no, source_start=s, source_end=e,
+                               target_start=ts, target_end=te, action=status))
+        lines[tline] = (tm.group(1) + srt_time(ts) + tm.group(3)
+                        + srt_time(te) + tm.group(5))
+        kept += 1
+        if tline == 1 and lines[0].strip().isdigit():
+            lines[0] = str(kept)
+        out.append('\n'.join(lines))
+        if sep:
+            out.append(sep)
+    result = ''.join(out)
+    result = re.sub(r'(\r?\n){3,}', '\n\n', result).strip('\n') + '\n'
+    return result, report
+
+
+def retime_ass(text, mapper):
+    lines = text.splitlines(keepends=True)
+    section = ''
+    fields = None
+    cues = []
+    line_cue = {}
+    for li, line in enumerate(lines):
+        st = line.strip()
+        if st.startswith('['):
+            section = st.lower()
+            fields = None
+        if section == '[events]' and st.lower().startswith('format:'):
+            fields = [x.strip().lower() for x in st.split(':', 1)[1].split(',')]
+        if (section == '[events]' and fields and 'start' in fields and 'end' in fields
+                and st.lower().startswith('dialogue:')):
+            key, payload = line.split(':', 1)
+            parts = payload.split(',', len(fields) - 1)
+            if len(parts) != len(fields):
+                continue
+            si, ei = fields.index('start'), fields.index('end')
+            try:
+                s, e = parse_clock(parts[si]), parse_clock(parts[ei])
+            except ValueError:
+                continue
+            cues.append((li, key, parts, si, ei, s, e))
+            line_cue[li] = len(cues) - 1
+    report = []
+    for ci, (li, key, parts, si, ei, s, e) in enumerate(cues):
+        res, why = mapper.map_interval(s, e)
+        if res is None:
+            parts[si] = None
+            report.append(dict(cue=ci + 1, source_start=s, source_end=e, action=why))
+        else:
+            ts, te, status = res
+            parts[si] = ass_time(ts)
+            parts[ei] = ass_time(te)
+            if status:
+                report.append(dict(cue=ci + 1, source_start=s, source_end=e,
+                                   target_start=ts, target_end=te, action=status))
+    out = []
+    for li, line in enumerate(lines):
+        if li in line_cue:
+            ci = line_cue[li]
+            _, key, parts, si, ei, s, e = cues[ci]
+            if parts[si] is None:
+                continue
+            line = key + ':' + ','.join(parts)
+        out.append(line)
+    return ''.join(out), report
+
+
+def convert(raw, suffix, mapper):
+    bom = raw.startswith(b'\xef\xbb\xbf')
+    if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
+        encoding = 'utf-16'
+    else:
+        encoding = 'utf-8-sig' if bom else 'utf-8'
+    text = raw.decode(encoding)
+    suffix = suffix.lower()
+    if suffix == '.srt':
+        out, report = retime_srt(text, mapper)
+        enc = 'utf-8-sig' if bom else 'utf-8'
+    elif suffix in ('.ass', '.ssa'):
+        out, report = retime_ass(text, mapper)
+        enc = encoding
+    else:
+        raise ValueError(f'unsupported subtitle format: {suffix} (use .srt, .ass or .ssa)')
+    return out.encode(enc), report
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('plan')
+    ap.add_argument('in_subs')
+    ap.add_argument('out_subs')
+    args = ap.parse_args()
+    plan = json.loads(Path(args.plan).read_text(encoding='utf-8-sig'))
+    mapper = Mapper(plan)
+    src = Path(args.in_subs)
+    dst = Path(args.out_subs)
+    data, report = convert(src.read_bytes(), dst.suffix, mapper)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(data)
+    text = data.decode('utf-8-sig', errors='replace')
+    if dst.suffix.lower() == '.srt':
+        total = len(re.findall(r'-->\s*\d', text))
+    else:
+        total = sum(1 for line in text.splitlines()
+                    if line.lstrip().lower().startswith('dialogue:'))
+    dropped = sum(1 for r in report if r['action'].startswith('dropped'))
+    clipped = len(report) - dropped
+    print(f'{src.name}: {total} cues kept, {dropped} dropped, {clipped} clipped/clamped')
+    for r in report:
+        print(f"  cue {r['cue']} source {r['source_start']:.3f}-{r['source_end']:.3f}s: "
+              f"{r['action']}")
+    sys.exit(0 if total else 1)
+
+
+if __name__ == '__main__':
+    main()

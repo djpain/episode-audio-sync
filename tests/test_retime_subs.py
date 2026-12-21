@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Unit tests for retime_subs.py. Run: python3 -m unittest discover -s tests -v"""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import retime_subs as rs  # noqa: E402
+
+PLAN = {
+    'segments': [
+        {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
+         'source_start': 4.0, 'speed': 1.001},
+        {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
+         'source_start': 16.0, 'speed': 1.0},
+        {'kind': 'audio', 'target_start': 20.0, 'target_end': 30.0,
+         'source_start': 26.0, 'speed': 0.999},
+    ]
+}
+
+
+class MapperTest(unittest.TestCase):
+    def setUp(self):
+        self.m = rs.Mapper(PLAN)
+
+    def test_inside_speed_segment(self):
+        res, why = self.m.map_interval(5.0, 6.0)
+        self.assertIsNone(why)
+        ts, te, status = res
+        self.assertAlmostEqual(ts, (5.0 - 4.0) / 1.001, places=3)
+        self.assertAlmostEqual(te, (6.0 - 4.0) / 1.001, places=3)
+        self.assertIsNone(status)
+
+    def test_contiguous_boundary_continues(self):
+        # 19.0..28.0 crosses from seg2 (speed 1.0) into seg3 (speed 0.999) with
+        # no source cut between them, so the cue stays whole.
+        res, why = self.m.map_interval(19.0, 28.0)
+        self.assertIsNone(why)
+        ts, te, status = res
+        self.assertAlmostEqual(ts, 10.0 + 3.0, places=3)
+        self.assertAlmostEqual(te, 20.0 + (28.0 - 26.0) / 0.999, places=3)
+        self.assertIsNone(status)
+
+    def test_cross_cut_is_clipped_at_join(self):
+        # 13.5 is in seg1; 14.5 is in the removed gap before seg2 (16.0).
+        res, why = self.m.map_interval(13.5, 17.0)
+        self.assertIsNone(why)
+        ts, te, status = res
+        self.assertAlmostEqual(ts, (13.5 - 4.0) / 1.001, places=3)
+        # 17.0 lands in seg2 after a source cut, so end clamps to end of seg1.
+        self.assertAlmostEqual(te, 10.0, places=3)
+        self.assertIn('cut', status)
+
+    def test_cue_in_removed_gap_is_dropped(self):
+        res, why = self.m.map_interval(14.5, 15.5)
+        self.assertIsNone(res)
+        self.assertIn('dropped', why)
+
+    def test_cue_after_source_is_dropped(self):
+        res, why = self.m.map_interval(40.0, 41.0)
+        self.assertIsNone(res)
+        self.assertIn('dropped', why)
+
+    def test_cue_before_source_is_dropped(self):
+        res, why = self.m.map_interval(2.0, 3.0)
+        self.assertIsNone(res)
+        self.assertIn('dropped', why)
+
+    def test_end_clamped_after_source_end(self):
+        res, why = self.m.map_interval(30.0, 40.0)
+        self.assertIsNone(why)
+        ts, te, status = res
+        self.assertAlmostEqual(ts, 20.0 + (30.0 - 26.0) / 0.999, places=3)
+        self.assertAlmostEqual(te, 30.0, places=3)
+        self.assertIn('after source range', status)
+
+
+class FormatTest(unittest.TestCase):
+    def setUp(self):
+        self.m = rs.Mapper(PLAN)
+
+    def test_srt_retime_and_drop(self):
+        text = (
+            '1\n00:00:05,000 --> 00:00:06,000\nHello\n\n'
+            '2\n00:00:14,500 --> 00:00:15,500\nRemoved line\n\n'
+            '3\n00:00:19,000 --> 00:00:28,000\nAcross boundary\n'
+        )
+        out, report = rs.retime_srt(text, self.m)
+        self.assertIn('00:00:00,999 --> 00:00:01,998', out)
+        self.assertNotIn('Removed line', out)
+        self.assertIn('Across boundary', out)
+        self.assertIn('00:00:13,000 --> 00:00:22,002', out)
+        self.assertEqual(len([r for r in report if 'dropped' in r['action']]), 1)
+
+    def test_srt_renumbers_kept_cues(self):
+        text = (
+            '1\n00:00:05,000 --> 00:00:06,000\nA\n\n'
+            '2\n00:00:40,000 --> 00:00:41,000\nB\n\n'
+            '3\n00:00:20,000 --> 00:00:21,000\nC\n'
+        )
+        out, _ = rs.retime_srt(text, self.m)
+        blocks = [b for b in out.strip().split('\n\n') if b.strip()]
+        self.assertEqual([b.splitlines()[0] for b in blocks], ['1', '2'])
+
+    def test_ass_preserves_everything_but_times(self):
+        text = (
+            '[Script Info]\nTitle: test\n\n'
+            '[V4+ Styles]\nFormat: Name, Fontname\nStyle: Default,Arial\n\n'
+            '[Events]\n'
+            'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+            'Comment: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,keep me\n'
+            'Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\\an8}Line one\n'
+            'Dialogue: 0,0:00:14.50,0:00:15.50,Default,,0,0,0,,Gone\n'
+        )
+        out, report = rs.retime_ass(text, self.m)
+        self.assertIn('Title: test', out)
+        self.assertIn('Style: Default,Arial', out)
+        self.assertIn('Comment: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,keep me', out)
+        self.assertIn('Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}Line one', out)
+        self.assertNotIn('Gone', out)
+        self.assertEqual(len(report), 1)
+
+    def test_cli_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            (p / 'plan.json').write_text(json.dumps(PLAN))
+            (p / 'in.srt').write_text('1\n00:00:05,000 --> 00:00:06,000\nHi\n')
+            r = subprocess.run([sys.executable, str(ROOT / 'retime_subs.py'),
+                                str(p / 'plan.json'), str(p / 'in.srt'),
+                                str(p / 'out.srt')], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('00:00:00,999 --> 00:00:01,998',
+                          (p / 'out.srt').read_text())
+            self.assertIn('1 cues kept', r.stdout)
+
+    def test_unsupported_format_fails(self):
+        with self.assertRaises(ValueError):
+            rs.convert(b'WEBVTT\n\n', '.vtt', self.m)
+
+
+if __name__ == '__main__':
+    unittest.main()

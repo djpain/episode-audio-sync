@@ -1,0 +1,2 @@
+ep	target	src1	src2	out	subs	subs_ref
+001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1
