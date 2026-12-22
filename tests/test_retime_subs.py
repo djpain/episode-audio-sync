@@ -206,6 +206,25 @@ class OverridesTest(unittest.TestCase):
             rs.convert(b'1\n00:00:01,000 --> 00:00:02,000\nHi\n', '.srt', self.m,
                        overrides=[{'style': 'def2', 'text': 'Hi', 'old_start': 1.0}])
 
+    def test_video_file_rewrites_header_and_keeps_bom_crlf(self):
+        ass = (b'\xef\xbb\xbf[Script Info]\r\n'
+               b'Audio File: old.mkv\r\n'
+               b'Video File: old.mkv\r\n'
+               b'Title: keep me\r\n\r\n'
+               b'[Events]\r\n'
+               b'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n'
+               b'Dialogue: 0,0:00:01.00,0:00:02.00,def2,,0,0,0,,Hello there\r\n')
+        data, _ = rs.convert(ass, '.ass', self.m, video_file='new target.mkv')
+        self.assertTrue(data.startswith(b'\xef\xbb\xbf'))
+        self.assertIn(b'Audio File: new target.mkv\r\n', data)
+        self.assertIn(b'Video File: new target.mkv\r\n', data)
+        self.assertIn(b'Title: keep me\r\n', data)
+        self.assertIn(b'Dialogue: 0,0:00:01.00,0:00:02.00,def2,,0,0,0,,Hello there\r\n', data)
+
+    def test_video_file_missing_header_raises(self):
+        with self.assertRaisesRegex(ValueError, 'Audio File'):
+            rs.convert(self.ASS, '.ass', self.m, video_file='x.mkv')
+
 
 if __name__ == '__main__':
     unittest.main()
