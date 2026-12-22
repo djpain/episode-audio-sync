@@ -173,6 +173,9 @@ User preferences (seen so far, applies to every episode):
 - `local/`, `work/` and `.venv-whisper/` are gitignored: another AI must look
   at the files on disk, not the repository, for real names and paths.
 - ep003 opening sign cues were fixed and the backup was removed after
-  approval; ep005 was remuxed after the automatic top-lift pass moved one CA
-  dialogue cue at 7:25.98. The ep001–ep004 audit found 0 unpositioned
-  `mactitle` overlaps >=0.3 s (existing cues already carry explicit placement).
+  approval. The automatic top-lift on ep005 was reverted at the user's
+  request: the CA cue at 7:25.98 stays at the bottom, and the ep005 mux
+  matches the pre-lift stream hashes. Regenerating ep005 subs with
+  `retime_subs.py` would reapply the lift while auto-lift remains the default.
+  The ep001–ep004 audit found 0 unpositioned `mactitle` overlaps >=0.3 s
+  (existing cues already carry explicit placement).
