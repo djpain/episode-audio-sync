@@ -254,5 +254,49 @@ class OverridesTest(unittest.TestCase):
             rs.convert(self.ASS, '.ass', self.m, video_file='x.mkv')
 
 
+class LiftOverlapTest(unittest.TestCase):
+    m = rs.Mapper({'segments': [{'kind': 'audio', 'target_start': 0.0,
+                                 'target_end': 100.0, 'source_start': 0.0,
+                                 'speed': 1.0}]})
+    ASS = (
+        '[Events]\r\n'
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n'
+        'Dialogue: 0,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,Name Card\r\n'
+        'Dialogue: 0,0:00:11.70,0:00:12.50,def2,,0,0,0,,Boundary line\r\n'
+        'Dialogue: 0,0:00:11.85,0:00:12.50,def2,,0,0,0,,Short graze\r\n'
+        'Dialogue: 0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\pos(320,400)}Placed line\r\n'
+        'Dialogue: 0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\an8}Top line\r\n'
+        'Dialogue: 0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\c&HFFFF80&}Tagged line\r\n'
+    )
+
+    def test_lifts_only_unpositioned_overlap_at_threshold(self):
+        out, lifted = rs.lift_dialogue_over_signs(self.ASS)
+        self.assertEqual([m['text'] for m in lifted], ['Boundary line', 'Tagged line'])
+        self.assertIn('0,0:00:11.70,0:00:12.50,def2,,0,0,0,,{\\an8}Boundary line', out)
+        self.assertIn('0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\an8}{\\c&HFFFF80&}Tagged line', out)
+        self.assertIn('0,0:00:11.85,0:00:12.50,def2,,0,0,0,,Short graze', out)
+        self.assertIn('0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\pos(320,400)}Placed line', out)
+        self.assertIn('0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\an8}Top line', out)
+        self.assertIn('0,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,Name Card', out)
+
+    def test_no_mutation_when_nothing_to_lift(self):
+        text = 'no signs here'
+        out, lifted = rs.lift_dialogue_over_signs(text)
+        self.assertEqual(out, text)
+        self.assertEqual(lifted, [])
+
+    def test_srt_is_not_lifted(self):
+        data, _, lifted = rs.convert(b'1\n00:00:01,000 --> 00:00:02,000\nHi\n',
+                                     '.srt', self.m, return_lifted=True)
+        self.assertEqual(lifted, [])
+        self.assertIn(b'Hi', data)
+
+    def test_convert_applies_lift_by_default(self):
+        data, _, lifted = rs.convert(self.ASS.encode(), '.ass', self.m,
+                                     return_lifted=True)
+        self.assertEqual(len(lifted), 2)
+        self.assertIn(b'{\\an8}Boundary line', data)
+
+
 if __name__ == '__main__':
     unittest.main()
