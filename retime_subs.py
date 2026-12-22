@@ -20,6 +20,10 @@ import sys
 from pathlib import Path
 
 EPS = 0.002
+DIALOGUE_STYLES = ('def2',)
+SIGN_STYLE = 'mactitle'
+TOP_OVERLAP_MIN = 0.3
+POSITION_TAG = re.compile(r'\\(?:an[1-9]|a[1-9]|pos\s*\(|move\s*\()')
 
 
 def parse_clock(s):
@@ -302,6 +306,66 @@ def apply_overrides(text, overrides):
     return ''.join(out)
 
 
+def lift_dialogue_over_signs(text, min_overlap=TOP_OVERLAP_MIN):
+    """Move unpositioned dialogue to the top when a sign overlaps it for >= min_overlap.
+
+    ASS/SSA only. Signs are cues with the ``mactitle`` style; dialogue is the
+    ``def2`` style. Cues that already use an explicit position/alignment tag
+    (``\\an``, legacy ``\\a``, ``\\pos`` or ``\\move``) are left untouched.
+    """
+    lines = text.splitlines(keepends=True)
+    section = ''
+    fields = None
+    cues = []
+    for li, line in enumerate(lines):
+        st = line.strip()
+        if st.startswith('['):
+            section = st.lower()
+            fields = None
+        if section == '[events]' and st.lower().startswith('format:'):
+            fields = [x.strip().lower() for x in st.split(':', 1)[1].split(',')]
+        if (section == '[events]' and fields and 'start' in fields and 'end' in fields
+                and 'style' in fields and 'text' in fields
+                and st.lower().startswith('dialogue:')):
+            key, payload = line.split(':', 1)
+            parts = payload.split(',', len(fields) - 1)
+            if len(parts) != len(fields):
+                continue
+            si, ei = fields.index('start'), fields.index('end')
+            try:
+                s, e = parse_clock(parts[si]), parse_clock(parts[ei])
+            except ValueError:
+                continue
+            cues.append(dict(li=li, key=key, parts=parts, si=si, ei=ei,
+                             style=parts[fields.index('style')].strip().lower(),
+                             start=s, end=e, text=parts[fields.index('text')]))
+    signs = [(c['start'], c['end']) for c in cues if c['style'] == SIGN_STYLE]
+    lifted = []
+    if signs:
+        ti = fields.index('text')
+        for ci, c in enumerate(cues, 1):
+            if c['style'] not in DIALOGUE_STYLES or POSITION_TAG.search(c['text']):
+                continue
+            best = 0.0
+            for a, b in signs:
+                ov = min(c['end'], b) - max(c['start'], a)
+                if ov > best:
+                    best = ov
+            if best + 1e-9 < min_overlap:
+                continue
+            c['parts'][ti] = '{\\an8}' + c['parts'][ti]
+            c['lifted'] = True
+            lifted.append(dict(
+                cue=ci, start=c['start'], end=c['end'], overlap=best,
+                text=re.sub(r'\{[^}]*\}', '', c['text']).replace('\\N', ' ').strip()))
+    if not lifted:
+        return text, []
+    replaced = {c['li']: c['key'] + ':' + ','.join(c['parts'])
+                for c in cues if c.get('lifted')}
+    out = [replaced.get(li, line) for li, line in enumerate(lines)]
+    return ''.join(out), lifted
+
+
 def set_video_file(text, name):
     """Rewrite the ASS/SSA Audio/Video File header lines to name.
 
@@ -328,7 +392,7 @@ def set_video_file(text, name):
     return ''.join(lines)
 
 
-def convert(raw, suffix, mapper, overrides=None, video_file=None):
+def convert(raw, suffix, mapper, overrides=None, video_file=None, return_lifted=False):
     bom = raw.startswith(b'\xef\xbb\xbf')
     if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
         encoding = 'utf-16'
@@ -336,6 +400,7 @@ def convert(raw, suffix, mapper, overrides=None, video_file=None):
         encoding = 'utf-8-sig' if bom else 'utf-8'
     text = raw.decode(encoding)
     suffix = suffix.lower()
+    lifted = []
     if suffix == '.srt':
         if overrides:
             raise ValueError('overrides are only supported for ASS/SSA')
@@ -345,12 +410,16 @@ def convert(raw, suffix, mapper, overrides=None, video_file=None):
         out, report = retime_ass(text, mapper)
         if overrides:
             out = apply_overrides(out, overrides)
+        out, lifted = lift_dialogue_over_signs(out)
         if video_file:
             out = set_video_file(out, video_file)
         enc = encoding
     else:
         raise ValueError(f'unsupported subtitle format: {suffix} (use .srt, .ass or .ssa)')
-    return out.encode(enc), report
+    result = out.encode(enc)
+    if return_lifted:
+        return result, report, lifted
+    return result, report
 
 
 def main():
@@ -375,8 +444,8 @@ def main():
         if isinstance(data, dict):
             data = data.get('overrides', [])
         overrides.extend(data)
-    data, report = convert(src.read_bytes(), dst.suffix, mapper, overrides,
-                           args.video_file)
+    data, report, lifted = convert(src.read_bytes(), dst.suffix, mapper, overrides,
+                                   args.video_file, return_lifted=True)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(data)
     text = data.decode('utf-8-sig', errors='replace')
@@ -388,6 +457,10 @@ def main():
     dropped = sum(1 for r in report if r['action'].startswith('dropped'))
     clipped = len(report) - dropped
     print(f'{src.name}: {total} cues kept, {dropped} dropped, {clipped} clipped/clamped')
+    print(f'moved {len(lifted)} cues to top (sign overlap >= {TOP_OVERLAP_MIN:.1f}s)')
+    for m in lifted:
+        print(f"  cue {m['cue']} {m['start']:.2f}-{m['end']:.2f}s "
+              f"overlap {m['overlap']:.2f}s: {m['text'][:80]}")
     for r in report:
         print(f"  cue {r['cue']} source {r['source_start']:.3f}-{r['source_end']:.3f}s: "
               f"{r['action']}")

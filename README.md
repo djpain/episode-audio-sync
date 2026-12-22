@@ -188,8 +188,14 @@ these ways:
   `work/epNNN/subs.log`.
 
 Supported input formats are `.srt`, `.ass` and `.ssa`. The `subs` stage keeps
-the format. For `.ass` and `.ssa`, it changes only the Start and End fields of
-`Dialogue:` lines. All other lines stay byte-for-byte the same.
+the format. For `.ass` and `.ssa`, it changes the Start and End fields of
+`Dialogue:` lines. After overrides are applied it also prepends `{\an8}` to an
+unpositioned `def2` dialogue cue when it overlaps a `mactitle` sign for at
+least 0.3 s, so dialogue moves to the top while the sign is on screen. Cues
+that already use `\an`, legacy `\a`, `\pos(` or `\move(` keep their placement;
+sign cues themselves are never changed. The 0.3 s floor ignores brief edge
+grazes that would only flicker to the top for a few frames. All other lines
+stay byte-for-byte the same.
 
 The mux copies the source subtitle stream's own title and language tags when
 it has them. Otherwise it uses the subtitle file name and `eng`. The first
@@ -370,7 +376,10 @@ across the reference lyric span, fits `lag(t) = slope * t + intercept`, and
 maps the reference cue times onto this episode's timeline. Cues pair in order
 and must match by text prefix; pass the reference subtitle file with the same
 translation. The result is a normal overrides file; pass it with
-`retime_subs.py --overrides` (alongside any manual overrides file).
+`retime_subs.py --overrides` (alongside any manual overrides file). If the
+song occurs at a different timeline offset than the reference episode, raise
+`--max-shift` so `lag_at` can find it (ep005 was about +90 s from ep002 and
+needed `--max-shift 120`).
 
 If the `sync` stage fails, read `work/epNNN/out_*.log`. AutoSync blocks export
 in some cases:
@@ -409,11 +418,13 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-58 unit tests pass (2026-12-22):
+62 unit tests pass (2026-12-22):
 
-- 14 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
-  joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation, CLI
-  round trip and unsupported format, plus small and large source overlaps.
+- 18 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
+  joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation,
+  sign-overlap top lift (threshold, existing positioning, untouched signs,
+  SRT skip), repeated CLI overrides, CLI round trip and unsupported format,
+  plus small and large source overlaps.
 - 3 tests for `refine_plan.py`: constant lag, speed drift and step split.
 - 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
   clamping at both ends, snapping in removed material, chapter ends and

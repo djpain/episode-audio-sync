@@ -97,6 +97,12 @@ User preferences (seen so far, applies to every episode):
   `{"style": "def2", "text": "Planet Fezzan", "old_start": 22.07, "start": 18.58, "end": 22.47}`.
   Each entry must match exactly one cue. `old_start` is the post-plan time.
   Never hand-edit the synced `.ass` for timing; use overrides.
+- After the plan and all `--overrides`, `retime_subs.py` prepends `{\an8}` to
+  any unpositioned `def2` dialogue cue that overlaps a `mactitle` sign for at
+  least 0.3 s. This moves dialogue to the top while the sign is visible.
+  Cues already using `\an`, legacy `\a`, `\pos(` or `\move(` are left alone,
+  and sign cues are never retagged. The 0.3 s floor avoids a brief top
+  flicker from edge grazes (ep4/ep5 sub-0.3 s overlaps stay bottom).
 - `--video-file NAME` rewrites the ASS `Audio File:` / `Video File:` header
   lines (any non-events section) to `NAME` while preserving BOM/CRLF. The
   pipeline's `subs2` check requires the `Video File:` basename to equal the
@@ -117,6 +123,9 @@ User preferences (seen so far, applies to every episode):
   `subtitles.ass` = CA content, `subtitles2.ass` = MTBB content). Keep
   credits/signs out of the lyric shift: they follow the picture.
   `local/make_ed_overrides.py` is the ep003-specific original of this script.
+  If the episode's ED is at a different timeline offset than the reference
+  episode, pass a larger `--max-shift` so `lag_at` can find it (ep5 ED is
+  ~90 s later than ep2 and needed `--max-shift 120`).
   A song with no accepted reference still needs a manual/visual check.
 - `verify_sync.py` measures lags in windows; `lag_at` in it can be used
   directly for ad-hoc cross-correlation.
@@ -163,4 +172,7 @@ User preferences (seen so far, applies to every episode):
   `local/make_ed_overrides.py` (the ep003-specific script used for the fixes).
 - `local/`, `work/` and `.venv-whisper/` are gitignored: another AI must look
   at the files on disk, not the repository, for real names and paths.
-- Open question: the ep003 opening sign cue starts ~0.2 s early (not changed).
+- ep003 opening sign cues were fixed and the backup was removed after
+  approval; ep005 was remuxed after the automatic top-lift pass moved one CA
+  dialogue cue at 7:25.98. The ep001–ep004 audit found 0 unpositioned
+  `mactitle` overlaps >=0.3 s (existing cues already carry explicit placement).
