@@ -64,6 +64,33 @@ class FitTest(unittest.TestCase):
         self.assertEqual(blocks[0]['label'], 'NEP')
         self.assertAlmostEqual(blocks[0]['lo'], 400.0)
 
+    def test_whisper_onsets_filters_low_confidence_and_excluded(self):
+        segs = [
+            dict(start=1.0, end=2.0, text='a', no_speech_prob=0.1,
+                 words=[dict(start=1.0, end=1.5), dict(start=1.6, end=1.9)]),
+            dict(start=5.0, end=6.0, text='b', no_speech_prob=0.9,
+                 words=[dict(start=5.0, end=6.0)]),
+            dict(start=10.0, end=11.0, text='c', no_speech_prob=0.1,
+                 words=[dict(start=10.0, end=11.0)]),
+            dict(start=20.0, end=21.0, text='  ', no_speech_prob=0.1, words=[]),
+        ]
+        onsets = fs.whisper_onsets(segs, gap=0.3, max_no_speech=0.6,
+                                   exclude=[(9.0, 12.0)])
+        self.assertEqual(onsets, [1.0])
+
+    def test_baseline_shift_sets_median_offset(self):
+        rows = [dict(start=10.0 * i, onset=10.0 * i - 0.25) for i in range(1, 20)]
+        wonsets = [10.0 * i - 0.25 for i in range(1, 20)]
+        shift, med, n = fs.baseline_shift(rows, 0.0, 1.0, wonsets, [],
+                                          0.19, 1.5)
+        self.assertEqual(n, 19)
+        self.assertAlmostEqual(med, 0.25, places=3)
+        self.assertAlmostEqual(shift, -0.06, places=3)
+
+    def test_parse_ranges(self):
+        self.assertEqual(fs.parse_ranges(['1-2.5', '10-20']),
+                         [(1.0, 2.5), (10.0, 20.0)])
+
 
 if __name__ == '__main__':
     unittest.main()

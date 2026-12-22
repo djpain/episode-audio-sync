@@ -168,6 +168,31 @@ def transcribe(audio_path, model_name, language='ja', device='cuda', compute_typ
                 duration=round(float(info.duration), 3), segments=segs)
 
 
+def load_or_transcribe(audio_path, cache_path, model_name, device='cuda',
+                       compute_type='float16', language='ja'):
+    """Return the cached Whisper transcript for audio, transcribing if stale."""
+    audio = Path(audio_path)
+    cache_path = Path(cache_path)
+    digest = sha256_file(audio)
+    cache = None
+    if cache_path.exists():
+        try:
+            cache = json.loads(cache_path.read_text())
+        except Exception:
+            cache = None
+    if cache and cache.get('audio_sha256') == digest and cache.get('model') == model_name:
+        return cache, digest
+    cache = transcribe(audio, model_name, language=language, device=device,
+                       compute_type=compute_type)
+    cache['audio'] = str(audio)
+    cache['audio_sha256'] = digest
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(cache, ensure_ascii=False))
+    print(f'transcribed {audio.name} with {model_name}: {len(cache["segments"])} segments',
+          file=sys.stderr)
+    return cache, digest
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--audio', required=True)
@@ -206,21 +231,8 @@ def main():
 
     audio = Path(a.audio)
     cache_path = Path(a.cache)
-    digest = sha256_file(audio)
-    cache = None
-    if cache_path.exists():
-        try:
-            cache = json.loads(cache_path.read_text())
-        except Exception:
-            cache = None
-    if not (cache and cache.get('audio_sha256') == digest and cache.get('model') == a.model):
-        cache = transcribe(audio, a.model, device=a.device, compute_type=a.compute_type)
-        cache['audio'] = str(audio)
-        cache['audio_sha256'] = digest
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(json.dumps(cache, ensure_ascii=False))
-        print(f'transcribed {audio.name} with {a.model}: {len(cache["segments"])} segments',
-              file=sys.stderr)
+    cache, digest = load_or_transcribe(audio, cache_path, a.model,
+                                       device=a.device, compute_type=a.compute_type)
 
     segments = cache['segments']
     cues = parse_cues(a.subs, a.style.split(','), exclude)

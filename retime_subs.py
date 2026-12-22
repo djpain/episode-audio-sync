@@ -358,9 +358,9 @@ def main():
     ap.add_argument('plan')
     ap.add_argument('in_subs')
     ap.add_argument('out_subs')
-    ap.add_argument('--overrides', default=None,
+    ap.add_argument('--overrides', action='append', default=[], metavar='FILE',
                     help='JSON file of manual timing overrides (ass/ssa only, '
-                         'applied after the plan)')
+                         'applied after the plan); repeatable')
     ap.add_argument('--video-file', default=None,
                     help='rewrite the ASS/SSA [Script Info] Audio/Video File '
                          'header lines to this value')
@@ -369,11 +369,12 @@ def main():
     mapper = Mapper(plan)
     src = Path(args.in_subs)
     dst = Path(args.out_subs)
-    overrides = None
-    if args.overrides:
-        overrides = json.loads(Path(args.overrides).read_text(encoding='utf-8-sig'))
-        if isinstance(overrides, dict):
-            overrides = overrides.get('overrides', [])
+    overrides = []
+    for ov_path in args.overrides:
+        data = json.loads(Path(ov_path).read_text(encoding='utf-8-sig'))
+        if isinstance(data, dict):
+            data = data.get('overrides', [])
+        overrides.extend(data)
     data, report = convert(src.read_bytes(), dst.suffix, mapper, overrides,
                            args.video_file)
     dst.parent.mkdir(parents=True, exist_ok=True)
