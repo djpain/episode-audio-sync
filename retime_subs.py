@@ -302,7 +302,33 @@ def apply_overrides(text, overrides):
     return ''.join(out)
 
 
-def convert(raw, suffix, mapper, overrides=None):
+def set_video_file(text, name):
+    """Rewrite the ASS/SSA Audio/Video File header lines to name.
+
+    Aegisub stores them in [Aegisub Project Garbage]; other tools put them in
+    [Script Info], so accept any non-events section.
+    """
+    lines = text.splitlines(keepends=True)
+    section = ''
+    found = False
+    for i, line in enumerate(lines):
+        st = line.strip()
+        if st.startswith('['):
+            section = st.lower()
+            continue
+        if section == '[events]' or ':' not in line:
+            continue
+        key = line.split(':', 1)[0].strip().lower()
+        if key in ('audio file', 'video file'):
+            eol = line[len(line.rstrip('\r\n')):]
+            lines[i] = line[:line.index(':') + 1] + ' ' + name + eol
+            found = True
+    if not found:
+        raise ValueError('no Audio File / Video File header line in [Script Info]')
+    return ''.join(lines)
+
+
+def convert(raw, suffix, mapper, overrides=None, video_file=None):
     bom = raw.startswith(b'\xef\xbb\xbf')
     if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
         encoding = 'utf-16'
@@ -319,6 +345,8 @@ def convert(raw, suffix, mapper, overrides=None):
         out, report = retime_ass(text, mapper)
         if overrides:
             out = apply_overrides(out, overrides)
+        if video_file:
+            out = set_video_file(out, video_file)
         enc = encoding
     else:
         raise ValueError(f'unsupported subtitle format: {suffix} (use .srt, .ass or .ssa)')
@@ -333,6 +361,9 @@ def main():
     ap.add_argument('--overrides', default=None,
                     help='JSON file of manual timing overrides (ass/ssa only, '
                          'applied after the plan)')
+    ap.add_argument('--video-file', default=None,
+                    help='rewrite the ASS/SSA [Script Info] Audio/Video File '
+                         'header lines to this value')
     args = ap.parse_args()
     plan = json.loads(Path(args.plan).read_text(encoding='utf-8-sig'))
     mapper = Mapper(plan)
@@ -343,7 +374,8 @@ def main():
         overrides = json.loads(Path(args.overrides).read_text(encoding='utf-8-sig'))
         if isinstance(overrides, dict):
             overrides = overrides.get('overrides', [])
-    data, report = convert(src.read_bytes(), dst.suffix, mapper, overrides)
+    data, report = convert(src.read_bytes(), dst.suffix, mapper, overrides,
+                           args.video_file)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(data)
     text = data.decode('utf-8-sig', errors='replace')

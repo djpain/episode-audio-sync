@@ -4,6 +4,9 @@ This project adds audio tracks and subtitles from other releases to a target
 video episode. It uses the AutoSync engine to find the timing differences. It
 copies the target video and keeps it unchanged.
 
+See `HANDOFF.md` for operator notes: environments, which stage markers to
+clear for a partial rerun, subtitle-fitting limits and current episode state.
+
 ## How it works
 
 For each episode, the script runs these stages in order:
