@@ -254,6 +254,42 @@ passes when all of these conditions are true:
 On failure, the script prints `NEEDS_REVIEW` and does not mux. The details are
 in `work/epNNN/verify.json` and `work/epNNN/fix_*/refine.txt`.
 
+### Subtitle timing check (optional)
+
+`verify_subs.py` (run through `verify_subs.sh`) transcribes the episode audio
+with a local Whisper model and reports how dialogue cue starts line up with
+speech onsets. It is a report only and is not part of the pipeline gate.
+
+Setup once, in its own venv (Python 3.12; downloads the Whisper model to the
+Hugging Face cache):
+
+```
+uv venv --python 3.12 .venv-whisper
+uv pip install --python .venv-whisper/bin/python faster-whisper \
+  nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+```
+
+Run:
+
+```
+./verify_subs.sh --audio work/ep002/fix_src2_dts_2ch/synced.flac \
+  --subs work/ep002/subtitles.ass --style def2 \
+  --cache work/ep002/whisper.json --exclude 1242.278-1333.778 \
+  --sections "PartA:0-605.728,PartB:605.728-1242.278,NEP:1333.778-1353.686" \
+  --report work/ep002/subtitle_verify_ca.json
+```
+
+The transcript is cached with the audio SHA-256 and model name. A cue start is
+matched to the nearest utterance onset (word start after at least 0.3 s of
+silence, or VAD segment start) within 1.5 s. Offset = cue start - onset:
+negative means the cue starts before the speech. The report also lists
+unmatched cues and Whisper speech of 1 s or longer with no cue.
+
+Read the numbers against a known-good episode rather than as a pass/fail test.
+For example, the accepted ep1 Central Anime subtitles give median +180 ms and
+p90 |offset| 510 ms. Word timestamps are about ±100-200 ms and English/Japanese
+line breaks differ, so outliers of a few hundred ms are normal.
+
 If the `sync` stage fails, read `work/epNNN/out_*.log`. AutoSync blocks export
 in some cases:
 
