@@ -19,7 +19,9 @@ neutral labels (`src1`, `src2`, `sub1`, `sub2`).
   `fit_subs.py` and `verify_subs.py`. Call Whisper through `./verify_subs.sh`
   (it exports `LD_LIBRARY_PATH` for cublas/cudnn); for ad-hoc runs export:
   `LD_LIBRARY_PATH=$PWD/.venv-whisper/lib/python3.12/site-packages/nvidia/cublas/lib:$PWD/.venv-whisper/lib/python3.12/site-packages/nvidia/cudnn/lib:$LD_LIBRARY_PATH`
-- `verify_subs.sh` is report-only QA; it is not a pipeline gate.
+- `verify_subs.sh` is report-only QA; it is not a pipeline gate. Its transcript
+  cache (`work/epNNN/whisper.json`) is reused by `fit_subs.py --whisper-cache`.
+- `song_overrides.py` needs numpy/scipy: run it with the AutoSync python.
 - `visual_check.py OUT.mkv OUTDIR [--subs 0,1] [--clips]` makes contact sheets,
   waveform strips and review clips (needs Pillow).
 
@@ -49,9 +51,16 @@ To redo only subtitles + mux after a subtitle edit:
 1. Inspect the inputs (`probe` dry-run / `discover.py`) and report the plan to
    the user; wait for an explicit "go" before processing.
 2. Run to `--stop-after verify`; fix any verify failure before continuing.
-3. Subtitles: run `fit_subs.py` (Whisper venv) against the synced FLAC, review
-   the draft overrides, retime with `retime_subs.py --overrides`, check with
-   `verify_subs.sh` and `visual_check.py`, then mux.
+3. Subtitles, in order:
+   a. Whisper pre-pass: have `work/epNNN/whisper.json` (run `verify_subs.sh`
+      once, or let `fit_subs.py --whisper-cache` transcribe it).
+   b. `fit_subs.py --whisper-cache work/epNNN/whisper.json` (Whisper venv):
+      Whisper coarse fit -> Silero VAD fit -> automatic baseline shift to
+      `--baseline-ms 190`. Review the draft overrides.
+   c. Song / lyric cues: `song_overrides.py` against an accepted reference
+      episode (AutoSync python; never Whisper for singing).
+   d. Retime with `retime_subs.py --overrides` (repeatable), check with
+      `verify_subs.sh` and `visual_check.py`, then mux.
 4. Verify the final MKV against the previous one: `-f streamhash` for video
    and audio, chapters, stream order/titles, subtitle cue counts and content.
    Report the numbers and the assumptions to the user.
@@ -74,9 +83,13 @@ User preferences (seen so far, applies to every episode):
 - The plan for retiming is a JSON file from `fit_subs.py`: it fits the original
   subtitle cue starts to Silero VAD speech onsets in the target audio
   (`onset = A + K * source_start`), with per-chapter and rolling-window extra
-  pieces. A global shift is often applied to match the accepted Whisper
-  baseline (cue start minus onset median ~0.17-0.19 s in accepted episodes);
-  the script records that shift in the plan JSON's `note` field.
+  pieces. With `--whisper-cache PATH` it first reads the cached Whisper
+  transcript (`verify_subs.py` cache; reused, transcribed only if stale) for a
+  coarse fit, keeps Silero VAD as the precision source, then automatically
+  shifts the whole plan so the median (cue start - Whisper onset) equals
+  `--baseline-ms` (190 ms, the accepted ep1/ep2 baseline). The pre-pass and
+  shift are recorded in the plan JSON's `note` field. Whisper timestamps are
+  never used for song lyrics.
 - Signs, title cards and captions are picture-timed: they are not fitted.
   Check them visually or with a pixel scan (`visual_check.py`).
 - `retime_subs.py` maps cue times through the plan, then applies
@@ -91,16 +104,20 @@ User preferences (seen so far, applies to every episode):
   file that will be used as `subs2` or referenced as target-timed (`subs_ref
   target`). Without this flag, re-running `retime_subs.py` reverts the header
   and the next run stops with `NEEDS_REVIEW`.
-- Whisper word timestamps for singing are unreliable (±hundreds of ms, and it
-  can drop or merge lines). Treat Whisper as QA only, and compare to a known
-  accepted episode rather than to absolute times.
-- Songs / ending credits: when an episode's song has the same audio as another
-  episode whose timing the user accepted, measure the audio lag between the
-  two (cross-correlation via `verify_sync.py` / custom scripts) and map the
-  accepted episode's lyric cue times through that lag. Use
-  `local/make_ed_overrides.py` as the pattern (ep003 variables: ep2 reference
-  files, audio lag fit, pairing by matching lyric text/order). Keep long gaps
-  for non-lyric cues (credits, signs) — do not shift them with the lyrics.
+- Whisper word timestamps for singing are unreliable (±hundreds of ms, it can
+  drop or merge lines, and it hallucinates over music). Never fit song lyrics
+  from Whisper.
+- Songs / lyrics: when the song audio is shared with another episode whose
+  subtitle timing the user accepted, use `song_overrides.py` (AutoSync python;
+  needs numpy/scipy). It samples `verify_sync.lag_at` across the reference
+  lyric span, fits `lag(t) = slope * t + intercept`, maps the reference cue
+  times onto this timeline and writes a `retime_subs.py --overrides` JSON.
+  Cues pair by content: same count + same text prefix, so pass the reference
+  subtitle file with the SAME translation (after the ep003 label swap: ep2
+  `subtitles.ass` = CA content, `subtitles2.ass` = MTBB content). Keep
+  credits/signs out of the lyric shift: they follow the picture.
+  `local/make_ed_overrides.py` is the ep003-specific original of this script.
+  A song with no accepted reference still needs a manual/visual check.
 - `verify_sync.py` measures lags in windows; `lag_at` in it can be used
   directly for ad-hoc cross-correlation.
 
@@ -142,7 +159,8 @@ User preferences (seen so far, applies to every episode):
   correct (ep001's Central Anime subtitle stream is the label ground truth:
   "People are hoarding..." + "Translation: Sue Shambaugh / Time Editing:
   Central Anime(Kansas)").
-- `local/make_ed_overrides.py` is the song-override generator used for ep003.
+- `song_overrides.py` is the tracked, generalised version of
+  `local/make_ed_overrides.py` (the ep003-specific script used for the fixes).
 - `local/`, `work/` and `.venv-whisper/` are gitignored: another AI must look
   at the files on disk, not the repository, for real names and paths.
 - Open question: the ep003 opening sign cue starts ~0.2 s early (not changed).

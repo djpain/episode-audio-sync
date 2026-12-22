@@ -206,6 +206,34 @@ class OverridesTest(unittest.TestCase):
             rs.convert(b'1\n00:00:01,000 --> 00:00:02,000\nHi\n', '.srt', self.m,
                        overrides=[{'style': 'def2', 'text': 'Hi', 'old_start': 1.0}])
 
+    def test_cli_accepts_repeated_overrides(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            (p / 'plan.json').write_text(json.dumps(
+                {'segments': [{'kind': 'audio', 'target_start': 0.0,
+                               'target_end': 100.0, 'source_start': 0.0,
+                               'speed': 1.0}]}))
+            (p / 'in.ass').write_text(
+                '[Events]\n'
+                'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+                'Dialogue: 0,0:00:01.00,0:00:02.00,def2,,0,0,0,,Hello\n'
+                'Dialogue: 0,0:00:03.00,0:00:04.00,def2,,0,0,0,,Second line\n')
+            (p / 'o1.json').write_text(json.dumps(
+                [{'style': 'def2', 'text': 'Hello', 'old_start': 1.0, 'start': 0.5}]))
+            (p / 'o2.json').write_text(json.dumps(
+                {'overrides': [{'style': 'def2', 'text': 'Second', 'old_start': 3.0,
+                                'start': 3.5}]}))
+            r = subprocess.run(
+                [sys.executable, str(ROOT / 'retime_subs.py'), str(p / 'plan.json'),
+                 str(p / 'in.ass'), str(p / 'out.ass'),
+                 '--overrides', str(p / 'o1.json'),
+                 '--overrides', str(p / 'o2.json')],
+                capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = (p / 'out.ass').read_text()
+            self.assertIn('Dialogue: 0,0:00:00.50,0:00:02.00,def2,,0,0,0,,Hello', out)
+            self.assertIn('Dialogue: 0,0:00:03.50,0:00:04.00,def2,,0,0,0,,Second line', out)
+
     def test_video_file_rewrites_header_and_keeps_bom_crlf(self):
         ass = (b'\xef\xbb\xbf[Script Info]\r\n'
                b'Audio File: old.mkv\r\n'

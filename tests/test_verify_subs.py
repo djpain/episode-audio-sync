@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Unit tests for verify_subs.py. Run: python3 -m unittest discover -s tests -v"""
+import json
 import sys
 import tempfile
 import unittest
@@ -58,6 +59,20 @@ class TestVerifySubs(unittest.TestCase):
         cues = [dict(start=1.2, end=2.0)]
         out = vs.uncovered_speech(segs, cues, min_speech=1.0)
         self.assertEqual([(r['start'], r['end']) for r in out], [(5.0, 6.5)])
+
+    def test_load_or_transcribe_uses_valid_cache(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            audio = p / 'a.wav'
+            audio.write_bytes(b'not audio')
+            digest = vs.sha256_file(audio)
+            cache_path = p / 'w.json'
+            segs = [{'start': 1.0, 'end': 2.0, 'text': 'x'}]
+            cache_path.write_text(json.dumps(
+                {'model': 'm', 'audio_sha256': digest, 'segments': segs}))
+            cache, got = vs.load_or_transcribe(audio, cache_path, 'm')
+            self.assertEqual(got, digest)
+            self.assertEqual(cache['segments'], segs)
 
 
 if __name__ == '__main__':

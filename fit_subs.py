@@ -8,11 +8,21 @@ Run with the project's Whisper venv (Silero VAD lives there):
         --audio work/epNNN/fix_src2_dts_2ch/synced.flac \
         --styles def2 \
         --chapters work/epNNN/chapters.ffmeta \
+        --whisper-cache work/epNNN/whisper.json \
         --out plan.json --overrides-out overrides.draft.json
 
-The audio is on the target timeline, so every VAD speech onset is a target
-time. Each sentence-initial dialogue cue is matched to the nearest onset and
-the offsets are fitted with a robust linear model
+The audio is on the target timeline, so every onset is a target time. With
+--whisper-cache, the Whisper transcript (cached from verify_subs.py) gives a
+coarse speech alignment first: cue starts are matched to Whisper utterance
+starts to restrict the following VAD matching to the right region. Silero VAD
+onsets remain the precision source. After fitting, the whole plan is shifted
+so the median (cue start - Whisper onset) equals --baseline-ms (190 ms, the
+accepted ep1/ep2 baseline). Whisper timestamps are not reliable for songs:
+use song_overrides.py with an accepted reference episode for lyrics.
+
+Without --whisper-cache this is the VAD-only fit. Each sentence-initial
+dialogue cue is matched to the nearest onset and the offsets are fitted with a
+robust linear model
 
     onset ~= A + K * source_start
 
@@ -133,6 +143,59 @@ def match_cues(cues, onsets, max_match=1.5):
             rows.append(dict(start=c['start'], end=c['end'], style=c['style'],
                              text=c['text'], onset=onsets[j]))
     return rows
+
+
+def whisper_onsets(segments, gap=0.3, max_no_speech=0.6, exclude=()):
+    """Utterance onsets from Whisper segments, skipping low-confidence segments."""
+    import verify_subs
+    kept = []
+    for seg in segments:
+        s = float(seg.get('start', 0.0))
+        if any(lo <= s < hi for lo, hi in exclude):
+            continue
+        if float(seg.get('no_speech_prob') or 0.0) > max_no_speech:
+            continue
+        if not (seg.get('text') or '').strip():
+            continue
+        kept.append(seg)
+    return verify_subs.utterance_onsets(kept, gap=gap)
+
+
+def coarse_fit(cues, onsets, max_match=1.5):
+    """Robust linear fit of cue starts to Whisper onsets, or None."""
+    try:
+        rowsw = match_cues(cues, onsets, max_match)
+        if len(rowsw) < 10:
+            return None
+        return robust_linear(rowsw)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def baseline_shift(rows, A, K, onsets, blocks=(), baseline=0.19, max_match=1.5):
+    """Global shift so median (planned cue start - nearest Whisper onset) = baseline."""
+    offs = []
+    for r in rows:
+        planned = A + K * r['start'] + offset_at(blocks, r['start'])
+        k = bisect.bisect_left(onsets, planned)
+        cands = [j for j in (k - 1, k) if 0 <= j < len(onsets)]
+        if not cands:
+            continue
+        j = min(cands, key=lambda j: abs(onsets[j] - planned))
+        if abs(onsets[j] - planned) <= max_match:
+            offs.append(planned - onsets[j])
+    if len(offs) < 10:
+        return None, None, len(offs)
+    med = statistics.median(offs)
+    return baseline - med, med, len(offs)
+
+
+def parse_ranges(items):
+    out = []
+    for it in items or []:
+        lo, hi = it.split('-', 1)
+        out.append((float(lo), float(hi)))
+    return out
 
 
 def robust_linear(rows, dx_min=30.0, reject=0.5, rounds=3):
@@ -277,11 +340,41 @@ def main():
     ap.add_argument('--override-thresh', type=float, default=0.35)
     ap.add_argument('--win', type=int, default=7)
     ap.add_argument('--min-run', type=int, default=5)
+    ap.add_argument('--whisper-cache', default=None,
+                    help='Whisper transcript cache (work/epNNN/whisper.json); '
+                         'enables the Whisper speech pre-pass and baseline shift')
+    ap.add_argument('--whisper-model', default='large-v3')
+    ap.add_argument('--whisper-device', default='cuda')
+    ap.add_argument('--whisper-compute-type', default='float16')
+    ap.add_argument('--whisper-gap', type=float, default=0.3)
+    ap.add_argument('--whisper-max-no-speech', type=float, default=0.6)
+    ap.add_argument('--baseline-ms', type=float, default=190.0,
+                    help='target median cue start minus Whisper onset (default 190)')
+    ap.add_argument('--exclude', action='append', default=[],
+                    help='drop Whisper segments starting in START-END (repeatable, '
+                         'e.g. music chapters)')
     a = ap.parse_args()
 
     styles = [s for s in a.styles.split(',') if s.strip()]
     cues = parse_cues(a.subs, styles)
     onsets = vad_onsets(a.audio, a.vad_threshold)
+
+    wonsets = None
+    if a.whisper_cache:
+        import verify_subs
+        cache, _digest = verify_subs.load_or_transcribe(
+            a.audio, a.whisper_cache, a.whisper_model,
+            device=a.whisper_device, compute_type=a.whisper_compute_type)
+        wonsets = whisper_onsets(cache.get('segments', []), gap=a.whisper_gap,
+                                 max_no_speech=a.whisper_max_no_speech,
+                                 exclude=parse_ranges(a.exclude))
+        wfit = coarse_fit(cues, wonsets, a.max_match)
+        if wfit:
+            print(f'whisper pre-pass: {len(wonsets)} onsets, '
+                  f'coarse A={wfit[0]:.3f}s K={wfit[1]:.5f}')
+        else:
+            print(f'whisper pre-pass: {len(wonsets)} onsets, coarse fit unavailable')
+
     rows = match_cues(cues, onsets, a.max_match)
     if len(rows) < 10:
         raise SystemExit('too few matched cues to fit')
@@ -291,6 +384,25 @@ def main():
                            a.block_thresh, a.win, a.min_run)
     source_end = max(all_cue_end(a.subs), 0.0)
     plan = build_plan(A, K, source_end, blocks)
+
+    if wonsets:
+        shift, wmed, wn = baseline_shift(rows, A, K, wonsets, blocks,
+                                         a.baseline_ms / 1000.0, a.max_match)
+        if shift is not None:
+            for seg in plan['segments']:
+                seg['target_start'] = round(seg['target_start'] + shift, 4)
+                seg['target_end'] = round(seg['target_end'] + shift, 4)
+            A += shift
+            plan['note'] = (
+                'proposed by fit_subs.py; whisper pre-pass; '
+                f'baseline shift {shift:+.3f}s '
+                f'(median cue-whisper onset {wmed * 1000:+.0f} -> '
+                f'{(wmed + shift) * 1000:+.0f} ms)')
+            print(f'baseline shift: {shift:+.3f}s '
+                  f'(median cue-whisper offset {wmed * 1000:+.0f} -> '
+                  f'{(wmed + shift) * 1000:+.0f} ms, n={wn})')
+        else:
+            print(f'baseline shift skipped (only {wn} whisper-matched cues)')
 
     for r in rows:
         planned = A + K * r['start'] + offset_at(blocks, r['start'])

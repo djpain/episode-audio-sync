@@ -304,17 +304,27 @@ venv, on the original subtitle file and the synced audio:
   --subs /path/to/ORIGINAL.ass \
   --audio work/ep002/fix_src2_dts_2ch/synced.flac \
   --styles def2 --chapters work/ep002/chapters.ffmeta \
+  --whisper-cache work/ep002/whisper.json \
   --out local/ep002_subs_CA.json \
   --overrides-out local/ep002_subs_CA_overrides.draft.json
 ```
 
-It takes speech segment starts from Silero VAD (threshold 0.5), matches each
-dialogue cue (not `\pos` / `\a6` sign cues) to the nearest onset within 1.5 s,
-fits `onset = A + K * source_start` with a robust Theil-Sen line and outlier
+With `--whisper-cache` it first loads the cached Whisper transcript (the
+`verify_subs.py` cache, recomputed only when stale) and fits a coarse
+alignment of cue starts to Whisper utterance starts (low-confidence segments
+skipped; `--exclude START-END` drops music chapters). It then takes speech
+segment starts from Silero VAD (threshold 0.5), matches each dialogue cue (not
+`\pos` / `\a6` sign cues) to the nearest onset within 1.5 s, fits
+`onset = A + K * source_start` with a robust Theil-Sen line and outlier
 rejection, and proposes extra pieces where the residuals are large: one per
 chapter (for example the next-episode preview) and rolling-window runs. Each
-boundary goes in the largest gap between cue starts near the change. The
-script prints the before/after residuals and per-chapter medians.
+boundary goes in the largest gap between cue starts near the change. Finally
+it shifts the whole plan so the median (cue start - Whisper onset) equals
+`--baseline-ms` (default 190 ms, the accepted ep1/ep2 baseline); the shift is
+printed and recorded in the plan `note`. Without `--whisper-cache` the fit is
+VAD-only and no baseline shift is applied. Whisper timestamps are not used
+for song lyrics (see `song_overrides.py`). The script prints the before/after
+residuals and per-chapter medians.
 
 The plan is a proposal, not a guarantee. Signs, title cards and captions are
 picture-timed and are not fitted; check them with `visual_check.py` or a pixel
@@ -324,9 +334,10 @@ file.
 
 ### Manual timing overrides (--overrides)
 
-`retime_subs.py` accepts an optional `--overrides FILE.json` to patch single
-cues after the plan is applied. Each entry has a `style`, a `text` substring
-of the cue, the post-plan `old_start` and optional `start` / `end`:
+`retime_subs.py` accepts `--overrides FILE.json` (repeatable; several files
+are applied in order) to patch single cues after the plan is applied. Each
+entry has a `style`, a `text` substring of the cue, the post-plan `old_start`
+and optional `start` / `end`:
 
 ```
 {"style": "def2", "text": "Planet Fezzan", "old_start": 22.07,
@@ -336,6 +347,30 @@ of the cue, the post-plan `old_start` and optional `start` / `end`:
 Every entry must match exactly one cue, or the run fails. Only the ASS timings
 change; text, styles, BOM and line endings stay the same. `old_start` is in
 the post-plan timeline, so an overrides file belongs to its plan.
+
+### Song lyric overrides (song_overrides.py)
+
+Whisper word timestamps are unreliable for singing, so song lyrics are not
+fitted from it. When the song audio is the same recording as in an episode
+whose subtitle timing was accepted, build the lyric overrides from that
+reference. Run `song_overrides.py` with the AutoSync Python (numpy/scipy):
+
+```
+~/src/AutoSync/AutoSync/.venv/bin/python song_overrides.py \
+  --this-audio work/ep003/fix_src2_dts_2ch/synced.flac \
+  --ref-audio  work/ep002/fix_src2_dts_2ch/synced.flac \
+  --this-subs  /path/to/ep003.synced.ass \
+  --ref-subs   work/ep002/subtitles.ass \
+  --style 'Kanji Karaoke op' \
+  --out local/ep003_subs_CA_song_overrides.json
+```
+
+It samples the lag between the two audio tracks with `verify_sync.lag_at`
+across the reference lyric span, fits `lag(t) = slope * t + intercept`, and
+maps the reference cue times onto this episode's timeline. Cues pair in order
+and must match by text prefix; pass the reference subtitle file with the same
+translation. The result is a normal overrides file; pass it with
+`retime_subs.py --overrides` (alongside any manual overrides file).
 
 If the `sync` stage fails, read `work/epNNN/out_*.log`. AutoSync blocks export
 in some cases:
@@ -374,7 +409,7 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-32 unit tests passed on 2026-12-22:
+58 unit tests pass (2026-12-22):
 
 - 14 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
   joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation, CLI
@@ -386,6 +421,9 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 - 6 tests for `resolve_fonts.py`: ASS style and `\fn` families in order,
   plain text subtitles, folder order, copying every face of a family, the
   unresolved family error and the unchanged list when no font is missing.
+- 11 more tests: `fit_subs.py` Whisper onset filtering and baseline shift,
+  `song_overrides.py` lag fit / pairing, `verify_subs.py` cache reuse, and
+  repeated `retime_subs.py --overrides`.
 
 `tests/make_smoke_slice.sh` builds short slices from three files for a smoke
 test. On the test slice, all stages passed. The output had 6 streams: 1 video
