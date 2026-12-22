@@ -290,6 +290,50 @@ For example, the accepted ep1 Central Anime subtitles give median +180 ms and
 p90 |offset| 510 ms. Word timestamps are about ±100-200 ms and English/Japanese
 line breaks differ, so outliers of a few hundred ms are normal.
 
+### Proposing a subtitle plan (fit_subs.py)
+
+`fit_subs.py` fits the original subtitle cue starts to speech onsets in the
+target audio and writes a plan for `retime_subs.py`. Run it with the Whisper
+venv, on the original subtitle file and the synced audio:
+
+```
+.venv-whisper/bin/python fit_subs.py \
+  --subs /path/to/ORIGINAL.ass \
+  --audio work/ep002/fix_src2_dts_2ch/synced.flac \
+  --styles def2 --chapters work/ep002/chapters.ffmeta \
+  --out local/ep002_subs_CA.json \
+  --overrides-out local/ep002_subs_CA_overrides.draft.json
+```
+
+It takes speech segment starts from Silero VAD (threshold 0.5), matches each
+dialogue cue (not `\pos` / `\a6` sign cues) to the nearest onset within 1.5 s,
+fits `onset = A + K * source_start` with a robust Theil-Sen line and outlier
+rejection, and proposes extra pieces where the residuals are large: one per
+chapter (for example the next-episode preview) and rolling-window runs. Each
+boundary goes in the largest gap between cue starts near the change. The
+script prints the before/after residuals and per-chapter medians.
+
+The plan is a proposal, not a guarantee. Signs, title cards and captions are
+picture-timed and are not fitted; check them with `visual_check.py` or a pixel
+scan. `--overrides-out` writes a draft list of cues that are still off by
+0.35 s or more. Keep only the entries you have checked in the real overrides
+file.
+
+### Manual timing overrides (--overrides)
+
+`retime_subs.py` accepts an optional `--overrides FILE.json` to patch single
+cues after the plan is applied. Each entry has a `style`, a `text` substring
+of the cue, the post-plan `old_start` and optional `start` / `end`:
+
+```
+{"style": "def2", "text": "Planet Fezzan", "old_start": 22.07,
+ "start": 18.58, "end": 22.47}
+```
+
+Every entry must match exactly one cue, or the run fails. Only the ASS timings
+change; text, styles, BOM and line endings stay the same. `old_start` is in
+the post-plan timeline, so an overrides file belongs to its plan.
+
 If the `sync` stage fails, read `work/epNNN/out_*.log`. AutoSync blocks export
 in some cases:
 

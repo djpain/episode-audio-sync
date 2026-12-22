@@ -168,5 +168,44 @@ class FormatTest(unittest.TestCase):
             rs.convert(b'WEBVTT\n\n', '.vtt', self.m)
 
 
+class OverridesTest(unittest.TestCase):
+    m = rs.Mapper({'segments': [{'kind': 'audio', 'target_start': 0.0,
+                                 'target_end': 100.0, 'source_start': 0.0,
+                                 'speed': 1.0}]})
+    ASS = (
+        b'\xef\xbb\xbf[Events]\r\n'
+        b'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n'
+        b'Dialogue: 0,0:00:01.00,0:00:02.00,def2,,0,0,0,,Hello there\r\n'
+        b'Dialogue: 0,0:00:03.00,0:00:04.00,def2,,0,0,0,,Second line\r\n'
+    )
+
+    def test_override_changes_times_only_and_keeps_bom_crlf(self):
+        text = self.ASS.decode('utf-8-sig')
+        ov = [{'style': 'def2', 'text': 'Hello there', 'old_start': 1.0,
+               'start': 0.5, 'end': 2.5}]
+        out = rs.apply_overrides(text, ov)
+        self.assertIn('Dialogue: 0,0:00:00.50,0:00:02.50,def2,,0,0,0,,Hello there', out)
+        self.assertIn('Dialogue: 0,0:00:03.00,0:00:04.00,def2,,0,0,0,,Second line', out)
+
+    def test_override_must_match_exactly_one_cue(self):
+        text = self.ASS.decode('utf-8-sig')
+        with self.assertRaisesRegex(ValueError, 'matched 0'):
+            rs.apply_overrides(text, [{'style': 'def2', 'text': 'nope', 'old_start': 1.0}])
+        dup = text.replace('0:00:03.00', '0:00:01.00')
+        with self.assertRaisesRegex(ValueError, 'matched 2'):
+            rs.apply_overrides(dup, [{'style': 'def2', 'text': 'e', 'old_start': 1.0}])
+
+    def test_convert_with_overrides_roundtrips_bom_crlf(self):
+        data, _ = rs.convert(self.ASS, '.ass', self.m, overrides=[
+            {'style': 'def2', 'text': 'Second line', 'old_start': 3.0, 'start': 3.5}])
+        self.assertTrue(data.startswith(b'\xef\xbb\xbf'))
+        self.assertIn(b'Dialogue: 0,0:00:03.50,0:00:04.00,def2,,0,0,0,,Second line\r\n', data)
+
+    def test_overrides_rejected_on_srt(self):
+        with self.assertRaises(ValueError):
+            rs.convert(b'1\n00:00:01,000 --> 00:00:02,000\nHi\n', '.srt', self.m,
+                       overrides=[{'style': 'def2', 'text': 'Hi', 'old_start': 1.0}])
+
+
 if __name__ == '__main__':
     unittest.main()

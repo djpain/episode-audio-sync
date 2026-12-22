@@ -264,7 +264,45 @@ def retime_ass(text, mapper):
     return ''.join(out), report
 
 
-def convert(raw, suffix, mapper):
+def apply_overrides(text, overrides):
+    """Apply manual timing overrides to retimed ASS/SSA text.
+
+    Each override is a dict with 'style', 'text' (substring of the cue text),
+    'old_start' (seconds, in the post-plan timeline) and optional 'start' /
+    'end' (seconds).  Every override must match exactly one Dialogue cue;
+    otherwise ValueError is raised so nothing partial is written.
+    """
+    lines = text.splitlines(keepends=True)
+    hits = [0] * len(overrides)
+    out = []
+    for line in lines:
+        if line.startswith('Dialogue:'):
+            f = line[len('Dialogue:'):].split(',', 9)
+            if len(f) == 10:
+                style = f[3].strip()
+                start = parse_clock(f[1])
+                for i, ov in enumerate(overrides):
+                    if style != ov['style']:
+                        continue
+                    if ov['text'] not in f[9]:
+                        continue
+                    if abs(start - float(ov['old_start'])) > 0.05:
+                        continue
+                    if 'start' in ov:
+                        f[1] = ass_time(float(ov['start']))
+                    if 'end' in ov:
+                        f[2] = ass_time(float(ov['end']))
+                    hits[i] += 1
+                    line = 'Dialogue:' + ','.join(f)
+                    break
+        out.append(line)
+    for i, n in enumerate(hits):
+        if n != 1:
+            raise ValueError(f'override #{i} matched {n} cues: {overrides[i]}')
+    return ''.join(out)
+
+
+def convert(raw, suffix, mapper, overrides=None):
     bom = raw.startswith(b'\xef\xbb\xbf')
     if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
         encoding = 'utf-16'
@@ -273,10 +311,14 @@ def convert(raw, suffix, mapper):
     text = raw.decode(encoding)
     suffix = suffix.lower()
     if suffix == '.srt':
+        if overrides:
+            raise ValueError('overrides are only supported for ASS/SSA')
         out, report = retime_srt(text, mapper)
         enc = 'utf-8-sig' if bom else 'utf-8'
     elif suffix in ('.ass', '.ssa'):
         out, report = retime_ass(text, mapper)
+        if overrides:
+            out = apply_overrides(out, overrides)
         enc = encoding
     else:
         raise ValueError(f'unsupported subtitle format: {suffix} (use .srt, .ass or .ssa)')
@@ -288,12 +330,20 @@ def main():
     ap.add_argument('plan')
     ap.add_argument('in_subs')
     ap.add_argument('out_subs')
+    ap.add_argument('--overrides', default=None,
+                    help='JSON file of manual timing overrides (ass/ssa only, '
+                         'applied after the plan)')
     args = ap.parse_args()
     plan = json.loads(Path(args.plan).read_text(encoding='utf-8-sig'))
     mapper = Mapper(plan)
     src = Path(args.in_subs)
     dst = Path(args.out_subs)
-    data, report = convert(src.read_bytes(), dst.suffix, mapper)
+    overrides = None
+    if args.overrides:
+        overrides = json.loads(Path(args.overrides).read_text(encoding='utf-8-sig'))
+        if isinstance(overrides, dict):
+            overrides = overrides.get('overrides', [])
+    data, report = convert(src.read_bytes(), dst.suffix, mapper, overrides)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(data)
     text = data.decode('utf-8-sig', errors='replace')
