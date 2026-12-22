@@ -15,7 +15,7 @@
 # chapters are retimed to the target timeline (src1 or src2; default: keep the
 # target chapters).
 # Optional columns after chapters_from:
-#   subs2 <TAB> subs2_title <TAB> audio_order <TAB> audio_titles <TAB> cover_from <TAB> font_dirs
+#   subs2 <TAB> subs2_title <TAB> audio_order <TAB> audio_titles <TAB> cover_from <TAB> font_dirs <TAB> subs_title
 # subs2 is a second subtitle file already timed to the target (copied as is;
 # title from subs2_title, default: the file name). audio_order is a comma list
 # of output audio tokens: target, a label or a label prefix (for example
@@ -24,6 +24,8 @@
 # cover_from is target, src1, src2 or an image path; a container source gives
 # its attached cover image. font_dirs is a colon list of font folders used to
 # resolve font families named by the subtitles that are not already attached.
+# subs_title is the title of the first subtitle stream (default: the source
+# title tag, or the file name).
 # Relative paths resolve against the manifest directory. Out defaults to
 # <target dir>/Ep<ep>_merged.mkv.
 #
@@ -101,7 +103,7 @@ wait_jobs() {
 
 run_episode() {
   local ep=$1 target=$2 src1=$3 src2=$4 out=$5 subs=$6 subs_ref=$7 sync_args=${8:-} chapters_from=${9:-}
-  local subs2=${10:-} subs2_title=${11:-} audio_order=${12:-} audio_titles=${13:-} cover_from=${14:-} font_dirs=${15:-}
+  local subs2=${10:-} subs2_title=${11:-} audio_order=${12:-} audio_titles=${13:-} cover_from=${14:-} font_dirs=${15:-} subs_title=${16:-}
   local -a extra=()
   [[ -n $sync_args ]] && read -r -a extra <<< "$sync_args"
   DIR="$WORK/ep$ep"
@@ -120,6 +122,7 @@ run_episode() {
     [[ -n $sync_args ]] && echo "      sync_args=$sync_args"
     [[ -n $chapters_from ]] && echo "      chapters_from=$chapters_from"
     [[ -n $subs2 ]] && echo "      subs2=$subs2 (title ${subs2_title:-<file name>})"
+    [[ -n $subs_title ]] && echo "      subs_title=$subs_title"
     [[ -n $audio_order ]] && echo "      audio_order=$audio_order"
     [[ -n $audio_titles ]] && echo "      audio_titles=$audio_titles"
     [[ -n $cover_from ]] && echo "      cover_from=$cover_from"
@@ -489,6 +492,7 @@ run_episode() {
       if [[ -f "$DIR/subtitle.meta" ]]; then
         IFS=$'\t' read -r s_title s_lang _ < "$DIR/subtitle.meta" || true
       fi
+      [[ -n $subs_title ]] && s_title=$subs_title
       cmd+=(-metadata:s:s:$so language="${s_lang:-eng}"
             -metadata:s:s:$so title="${s_title:-$(basename -- "$subs")}")
       if (( so == 0 )); then cmd+=(-disposition:s:$so default); else cmd+=(-disposition:s:$so 0); fi
@@ -574,7 +578,7 @@ for raw in open(sys.argv[1], encoding='utf-8-sig'):
     line = raw.rstrip('\r\n')
     if not line.strip():
         continue
-    cols = (line.split('\t') + [''] * 15)[:15]
+    cols = (line.split('\t') + [''] * 16)[:16]
     out = '\x1f'.join(c.strip() for c in cols) + '\n'
     sys.stdout.buffer.write(out.encode('utf-8'))
 PY
@@ -585,7 +589,7 @@ failed_eps=()
 
 for row in "${ROWS[@]}"; do
   IFS=$'\x1f' read -r ep target src1 src2 out subs subs_ref sync_args chapters_from \
-    subs2 subs2_title audio_order audio_titles cover_from font_dirs <<< "$row"
+    subs2 subs2_title audio_order audio_titles cover_from font_dirs subs_title <<< "$row"
   [[ -z ${ep:-} || $ep == ep || $ep == \#* ]] && continue
   ep=${ep#0}; ep=${ep#0}; [[ -z $ep ]] && ep=0
   if [[ -n $ONLY && -z ${WANT[$ep]:-} ]]; then continue; fi
@@ -595,7 +599,7 @@ for row in "${ROWS[@]}"; do
   set +e
   run_episode "$(printf '%03d' "$ep")" "$target" "$src1" "$src2" "$out" "$subs" \
     "${subs_ref:-}" "${sync_args:-}" "${chapters_from:-}" "${subs2:-}" "${subs2_title:-}" \
-    "${audio_order:-}" "${audio_titles:-}" "${cover_from:-}" "${font_dirs:-}"
+    "${audio_order:-}" "${audio_titles:-}" "${cover_from:-}" "${font_dirs:-}" "${subs_title:-}"
   rc=$?
   set -e
   case $rc in

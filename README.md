@@ -101,16 +101,17 @@ episode. The columns are:
 | `audio_titles` | Optional semicolon list of title changes: `token=title`. A token is `target` or a stream label. |
 | `cover_from` | Optional cover image: `target`, `src1`, `src2` or an image path. A media file gives its attached picture. |
 | `font_dirs` | Optional colon list of folders with extra fonts for the subtitles. |
+| `subs_title` | Optional title of the first subtitle stream. Default: the source title tag or the file name. |
 
-The last six columns are optional. An old manifest with nine columns still
+The last seven columns are optional. An old manifest with nine columns still
 works. Relative paths are relative to the manifest folder. The script uses
 Python to parse the manifest, so empty columns stay empty.
 
 Example (`episodes.tsv.example`):
 
 ```
-ep	target	src1	src2	out	subs	subs_ref	sync_args	chapters_from	subs2	subs2_title	audio_order	audio_titles	cover_from	font_dirs
-001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback	src1	subs/Ep001-alt.ass	Second subtitle	src1,target,src2	target=Original audio;src2_dts_2ch=FLAC 2ch (from DTS-HD MA 16bit)	src1	fonts
+ep	target	src1	src2	out	subs	subs_ref	sync_args	chapters_from	subs2	subs2_title	audio_order	audio_titles	cover_from	font_dirs	subs_title
+001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback	src1	subs/Ep001-alt.ass	Second subtitle	src1,target,src2	target=Original audio;src2_dts_2ch=FLAC 2ch (from DTS-HD MA 16bit)	src1	fonts	First subtitle
 ```
 
 ### Make a draft manifest
