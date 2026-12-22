@@ -13,8 +13,19 @@
 # is optional extra AutoSync flags for this episode
 # (for example: --reference-fallback). chapters_from is the source whose
 # chapters are retimed to the target timeline (src1 or src2; default: keep the
-# target chapters). Relative paths resolve against the manifest directory. Out
-# defaults to <target dir>/Ep<ep>_merged.mkv.
+# target chapters).
+# Optional columns after chapters_from:
+#   subs2 <TAB> subs2_title <TAB> audio_order <TAB> audio_titles <TAB> cover_from <TAB> font_dirs
+# subs2 is a second subtitle file already timed to the target (copied as is;
+# title from subs2_title, default: the file name). audio_order is a comma list
+# of output audio tokens: target, a label or a label prefix (for example
+# src1,target,src2); default: target then all synced tracks. audio_titles is a
+# semicolon list of token=title overrides for the muxed audio titles.
+# cover_from is target, src1, src2 or an image path; a container source gives
+# its attached cover image. font_dirs is a colon list of font folders used to
+# resolve font families named by the subtitles that are not already attached.
+# Relative paths resolve against the manifest directory. Out defaults to
+# <target dir>/Ep<ep>_merged.mkv.
 #
 # Stages per episode (markers .<stage>.done in the work dir):
 #   probe -> extract -> sync -> refine -> verify -> subs -> chapters -> mux
@@ -90,6 +101,7 @@ wait_jobs() {
 
 run_episode() {
   local ep=$1 target=$2 src1=$3 src2=$4 out=$5 subs=$6 subs_ref=$7 sync_args=${8:-} chapters_from=${9:-}
+  local subs2=${10:-} subs2_title=${11:-} audio_order=${12:-} audio_titles=${13:-} cover_from=${14:-} font_dirs=${15:-}
   local -a extra=()
   [[ -n $sync_args ]] && read -r -a extra <<< "$sync_args"
   DIR="$WORK/ep$ep"
@@ -107,6 +119,11 @@ run_episode() {
     echo "      subs=${subs:-<none>} (ref ${subs_ref:-src1}) out=$out work=$DIR"
     [[ -n $sync_args ]] && echo "      sync_args=$sync_args"
     [[ -n $chapters_from ]] && echo "      chapters_from=$chapters_from"
+    [[ -n $subs2 ]] && echo "      subs2=$subs2 (title ${subs2_title:-<file name>})"
+    [[ -n $audio_order ]] && echo "      audio_order=$audio_order"
+    [[ -n $audio_titles ]] && echo "      audio_titles=$audio_titles"
+    [[ -n $cover_from ]] && echo "      cover_from=$cover_from"
+    [[ -n $font_dirs ]] && echo "      font_dirs=$font_dirs"
     [[ -n $src1 ]] && "$PY" "$ROOT/pick_streams.py" src1 "$src1" | sed 's/^/      stream: /'
     [[ -n $src2 ]] && "$PY" "$ROOT/pick_streams.py" src2 "$src2" | sed 's/^/      stream: /'
     local done_list=""
@@ -119,7 +136,7 @@ run_episode() {
   fi
 
   logline "start target=$target out=$out subs=${subs:-none}"
-  for f in "$target" "$src1" "$src2" "$subs"; do
+  for f in "$target" "$src1" "$src2" "$subs" "$subs2"; do
     [[ -n $f && -f $f ]] || { [[ -n $f ]] && { logline "missing input: $f"; return 2; }; }
   done
   local avail_kb need_kb
@@ -133,7 +150,8 @@ run_episode() {
   if [[ $FORCE -eq 1 ]]; then
     rm -f "$DIR"/.*.done
     rm -rf "$DIR"/out_* "$DIR"/fix_* "$DIR"/streams.tsv "$DIR"/subtitles.* "$DIR"/chapters.ffmeta \
-      "$DIR"/subtitle_src.* "$DIR"/subtitle.meta "$DIR"/fonts "$DIR"/fonts.tsv
+      "$DIR"/subtitle_src.* "$DIR"/subtitle.meta "$DIR"/fonts "$DIR"/fonts.tsv \
+      "$DIR"/subtitles2.* "$DIR"/subs2.meta "$DIR"/cover.jpg "$DIR"/cover.png
   fi
 
   # ---- probe ------------------------------------------------------------
@@ -229,8 +247,10 @@ run_episode() {
   # ---- subs -------------------------------------------------------------
   if ! stage_done subs; then
     logline "subtitles (${subs:-none} ref=${subs_ref:-src1})"
-    rm -f "$DIR"/subtitles.* "$DIR"/subtitle_src.* "$DIR"/subtitle.meta "$DIR"/fonts.tsv
+    rm -f "$DIR"/subtitles.* "$DIR"/subtitle_src.* "$DIR"/subtitle.meta "$DIR"/fonts.tsv \
+      "$DIR"/subtitles2.* "$DIR"/subs2.meta
     rm -rf "$DIR"/fonts
+    local sub1_file="" sub2_file="" sub2_ext=""
     if [[ -n $subs ]]; then
       local ref=${subs_ref:-src1} ref_label="" l ext s_in="$subs"
       case "${subs,,}" in
@@ -256,6 +276,46 @@ run_episode() {
           "$DIR/subtitles$ext" > "$DIR/subs.log" 2>&1 \
           || { logline "retime_subs failed (see subs.log)"; return 2; }
       fi
+      sub1_file="$DIR/subtitles$ext"
+    fi
+    if [[ -n $subs2 ]]; then
+      sub2_ext=".${subs2##*.}"; sub2_ext="${sub2_ext,,}"
+      case "$sub2_ext" in
+        .srt|.ass|.ssa) ;;
+        *) logline "subs2 must be .srt, .ass or .ssa: $subs2"; return 2 ;;
+      esac
+      cp -- "$subs2" "$DIR/subtitles2$sub2_ext" || { logline "subs2 copy failed"; return 2; }
+      sub2_file="$DIR/subtitles2$sub2_ext"
+      if [[ $sub2_ext == .ass || $sub2_ext == .ssa ]]; then
+        local vf=""
+        vf=$(awk -F': *' 'tolower($1)=="video file" {print $2; exit}' "$subs2" | tr -d '\r')
+        vf=${vf%"${vf##*[![:space:]]}"}
+        if [[ -n $vf && $(basename -- "$vf") != $(basename -- "$target") ]]; then
+          logline "subs2 Video File header ($vf) is not the target ($(basename -- "$target")); timing needs review"
+          echo "$out" > "$DIR/needs_review"
+          echo "ep$ep: NEEDS_REVIEW (subs2 timing header)"
+          return 3
+        fi
+      fi
+      printf '%s\t%s\t%s\n' "${subs2_title:-$(basename -- "$subs2")}" eng "$sub2_ext" > "$DIR/subs2.meta"
+    fi
+    if [[ -n $sub1_file || -n $sub2_file ]]; then
+      local -a fcmd=("$PY" "$ROOT/resolve_fonts.py" "$DIR")
+      [[ -n $sub1_file ]] && fcmd+=(--ass "$sub1_file")
+      [[ -n $sub2_file ]] && fcmd+=(--ass "$sub2_file")
+      if [[ -n $font_dirs ]]; then
+        local -a fdarr=() fd
+        IFS=':' read -r -a fdarr <<< "$font_dirs"
+        for fd in "${fdarr[@]}"; do
+          [[ -z $fd ]] && continue
+          fd=$(resolve "$fd")
+          fcmd+=(--font-dir "$fd")
+        done
+      fi
+      "${fcmd[@]}" > "$DIR/fonts.log" 2>&1 \
+        || { logline "font resolution failed (see fonts.log)"; return 2; }
+    else
+      rm -f "$DIR/fonts.tsv"
     fi
     mark subs
   fi
@@ -291,33 +351,106 @@ run_episode() {
     fi
     local part="${out%.mkv}.part.mkv"
     rm -f "$part"
+
+    local -A IDX=()
+    local j
+    for ((j = 0; j < ${#LABELS[@]}; j++)); do IDX[${LABELS[$j]}]=$((j + 1)); done
+
+    # Output audio order: tokens are target, a label, or a label prefix.
+    local -a aorder=()
+    local tok l found
+    if [[ -n $audio_order ]]; then
+      local -a toks=()
+      IFS=',' read -r -a toks <<< "$audio_order"
+      for tok in "${toks[@]}"; do
+        tok=${tok//[[:space:]]/}
+        [[ -z $tok ]] && continue
+        if [[ $tok == target || -n ${IDX[$tok]:-} ]]; then
+          aorder+=("$tok")
+        else
+          found=0
+          for l in "${LABELS[@]}"; do
+            if [[ $l == "$tok"_* ]]; then aorder+=("$l"); found=1; fi
+          done
+          (( found )) || { logline "audio_order token '$tok' matches no audio track"; return 2; }
+        fi
+      done
+    else
+      aorder=(target "${LABELS[@]}")
+    fi
+    local -A seen=()
+    for tok in "${aorder[@]}"; do
+      if [[ -n ${seen[$tok]:-} ]]; then
+        logline "audio_order lists '$tok' more than once"; return 2
+      fi
+      seen[$tok]=1
+    done
+    if (( ${#aorder[@]} != ${#LABELS[@]} + 1 )); then
+      logline "audio_order must list all $(( ${#LABELS[@]} + 1 )) audio tracks (target + ${LABELS[*]})"; return 2
+    fi
+
+    # Title overrides: token=title, token is target or a label.
+    local -A TITLE_OV=()
+    if [[ -n $audio_titles ]]; then
+      local -a items=()
+      local it okey oval
+      IFS=';' read -r -a items <<< "$audio_titles"
+      for it in "${items[@]}"; do
+        [[ -z ${it//[[:space:]]/} ]] && continue
+        if [[ $it != *=* ]]; then logline "audio_titles item has no '=': $it"; return 2; fi
+        okey=${it%%=*}; okey=${okey//[[:space:]]/}; oval=${it#*=}
+        if [[ $okey != target && -z ${IDX[$okey]:-} ]]; then
+          logline "audio_titles key '$okey' matches no audio track"; return 2
+        fi
+        TITLE_OV[$okey]=$oval
+      done
+    fi
+
+    # Inputs: 0 target, 1..n synced FLAC, then subs, subs2, chapters.
     local cmd=(ffmpeg -v error -nostdin -n -i "$target")
-    local i=1 label title
+    local nxt=1 label
     for label in "${LABELS[@]}"; do
       cmd+=(-i "$DIR/fix_$label/synced.flac")
-      i=$((i + 1))
+      nxt=$((nxt + 1))
     done
-    local subs_file="" subs_idx=-1 chap_idx=-1 sub_ext=""
+    local subs_file="" subs_ext="" subs_in=-1
     if [[ -n $subs ]]; then
       if [[ -f "$DIR/subtitle.meta" ]]; then
-        IFS=$'\t' read -r _ _ sub_ext < "$DIR/subtitle.meta" || true
+        IFS=$'\t' read -r _ _ subs_ext < "$DIR/subtitle.meta" || true
       fi
-      subs_file="$DIR/subtitles${sub_ext:-.${subs##*.}}"
+      subs_file="$DIR/subtitles${subs_ext:-.${subs##*.}}"
       [[ -f $subs_file ]] || { logline "missing subtitle file: $subs_file"; return 2; }
-      subs_idx=$i
+      subs_in=$nxt
       cmd+=(-i "$subs_file")
-      i=$((i + 1))
+      nxt=$((nxt + 1))
     fi
+    local subs2_file="" subs2_ext="" subs2_in=-1
+    if [[ -n $subs2 ]]; then
+      if [[ -f "$DIR/subs2.meta" ]]; then
+        IFS=$'\t' read -r _ _ subs2_ext < "$DIR/subs2.meta" || true
+      fi
+      subs2_file="$DIR/subtitles2${subs2_ext:-.${subs2##*.}}"
+      [[ -f $subs2_file ]] || { logline "missing second subtitle file: $subs2_file"; return 2; }
+      subs2_in=$nxt
+      cmd+=(-i "$subs2_file")
+      nxt=$((nxt + 1))
+    fi
+    local chap_in=-1
     if [[ -s "$DIR/chapters.ffmeta" ]]; then
-      chap_idx=$i
+      chap_in=$nxt
       cmd+=(-f ffmetadata -i "$DIR/chapters.ffmeta")
-      i=$((i + 1))
+      nxt=$((nxt + 1))
     fi
-    cmd+=(-map 0:v:0 -map 0:a:0)
-    for ((j = 1; j <= ${#LABELS[@]}; j++)); do cmd+=(-map "${j}:a:0"); done
-    if (( subs_idx >= 0 )); then cmd+=(-map "${subs_idx}:s:0"); fi
+
+    cmd+=(-map 0:v:0)
+    for tok in "${aorder[@]}"; do
+      if [[ $tok == target ]]; then cmd+=(-map 0:a:0); else cmd+=(-map "${IDX[$tok]}:a:0"); fi
+    done
+    if (( subs_in >= 0 )); then cmd+=(-map "$subs_in:s:0"); fi
+    if (( subs2_in >= 0 )); then cmd+=(-map "$subs2_in:s:0"); fi
     cmd+=(-c copy)
-    if (( chap_idx >= 0 )); then cmd+=(-map_chapters "$chap_idx"); else cmd+=(-map_chapters 0); fi
+    if (( chap_in >= 0 )); then cmd+=(-map_chapters "$chap_in"); else cmd+=(-map_chapters 0); fi
+
     local t_title t_lang
     t_title=$(ffprobe -v error -select_streams a:0 -show_entries stream_tags=title \
       -of default=nw=1:nk=1 "$target" | head -n 1 || true)
@@ -325,37 +458,86 @@ run_episode() {
       -of default=nw=1:nk=1 "$target" | head -n 1 || true)
     [[ -z $t_title ]] && t_title="$(basename -- "$target") original audio"
     [[ -z $t_lang ]] && t_lang=jpn
-    cmd+=(-metadata:s:a:0 title="$t_title" -metadata:s:a:0 language="$t_lang")
-    local k=1 sdesc stitle slang
-    for label in "${LABELS[@]}"; do
-      sdesc=$(awk -F'\t' -v l="$label" '$2 == l {print $4; exit}' "$DIR/streams.tsv")
-      stitle=$(awk -F'\t' -v l="$label" '$2 == l {print $5; exit}' "$DIR/streams.tsv")
-      slang=$(awk -F'\t' -v l="$label" '$2 == l {print $6; exit}' "$DIR/streams.tsv")
-      if [[ -n $stitle ]]; then
-        cmd+=(-metadata:s:a:"$k" title="$stitle")
+    local oa=0
+    for tok in "${aorder[@]}"; do
+      local atitle="" alang=""
+      if [[ $tok == target ]]; then
+        atitle=${TITLE_OV[target]:-$t_title}
+        alang=$t_lang
       else
-        cmd+=(-metadata:s:a:"$k" title="${sdesc:-$label} (synced)")
+        local sdesc stitle slang
+        sdesc=$(awk -F'\t' -v l="$tok" '$2 == l {print $4; exit}' "$DIR/streams.tsv")
+        stitle=$(awk -F'\t' -v l="$tok" '$2 == l {print $5; exit}' "$DIR/streams.tsv")
+        slang=$(awk -F'\t' -v l="$tok" '$2 == l {print $6; exit}' "$DIR/streams.tsv")
+        if [[ -n ${TITLE_OV[$tok]:-} ]]; then
+          atitle=${TITLE_OV[$tok]}
+        elif [[ -n $stitle ]]; then
+          atitle=$stitle
+        else
+          atitle="${sdesc:-$tok} (synced)"
+        fi
+        alang=${slang:-jpn}
       fi
-      cmd+=(-metadata:s:a:"$k" language="${slang:-jpn}")
-      k=$((k + 1))
+      cmd+=(-metadata:s:a:$oa title="$atitle" -metadata:s:a:$oa language="$alang")
+      if (( oa == 0 )); then cmd+=(-disposition:a:$oa default); else cmd+=(-disposition:a:$oa 0); fi
+      oa=$((oa + 1))
     done
-    cmd+=(-disposition:a:0 default)
-    if (( subs_idx >= 0 )); then
-      local s_title="" s_lang="" fname fmime nfont=0
+
+    local so=0 s_title s_lang
+    if [[ -n $subs_file ]]; then
+      s_title=""; s_lang=""
       if [[ -f "$DIR/subtitle.meta" ]]; then
         IFS=$'\t' read -r s_title s_lang _ < "$DIR/subtitle.meta" || true
       fi
-      cmd+=(-metadata:s:s:0 language="${s_lang:-eng}"
-            -metadata:s:s:0 title="${s_title:-$(basename -- "$subs")}"
-            -disposition:s:0 default)
-      if [[ -s "$DIR/fonts.tsv" ]]; then
-        while IFS=$'\t' read -r fname fmime; do
-          [[ -z $fname ]] && continue
-          cmd+=(-attach "$DIR/fonts/$fname" -metadata:s:t:$nfont mimetype="$fmime")
-          nfont=$((nfont + 1))
-        done < "$DIR/fonts.tsv"
-      fi
+      cmd+=(-metadata:s:s:$so language="${s_lang:-eng}"
+            -metadata:s:s:$so title="${s_title:-$(basename -- "$subs")}")
+      if (( so == 0 )); then cmd+=(-disposition:s:$so default); else cmd+=(-disposition:s:$so 0); fi
+      so=$((so + 1))
     fi
+    if [[ -n $subs2_file ]]; then
+      s_title=""; s_lang=""
+      if [[ -f "$DIR/subs2.meta" ]]; then
+        IFS=$'\t' read -r s_title s_lang _ < "$DIR/subs2.meta" || true
+      fi
+      cmd+=(-metadata:s:s:$so language="${s_lang:-eng}"
+            -metadata:s:s:$so title="${s_title:-$(basename -- "$subs2")}")
+      if (( so == 0 )); then cmd+=(-disposition:s:$so default); else cmd+=(-disposition:s:$so 0); fi
+      so=$((so + 1))
+    fi
+
+    local fname fmime nfont=0
+    if [[ -s "$DIR/fonts.tsv" ]]; then
+      while IFS=$'\t' read -r fname fmime; do
+        [[ -z $fname ]] && continue
+        cmd+=(-attach "$DIR/fonts/$fname" -metadata:s:t:$nfont mimetype="$fmime"
+              -metadata:s:t:$nfont filename="$fname")
+        nfont=$((nfont + 1))
+      done < "$DIR/fonts.tsv"
+    fi
+    if [[ -n $cover_from ]]; then
+      local csrc="" cfile="" cmime="" cname=""
+      case "$cover_from" in
+        target) csrc=$target ;;
+        src1) csrc=$src1 ;;
+        src2) csrc=$src2 ;;
+        *) csrc=$(resolve "$cover_from") ;;
+      esac
+      [[ -n $csrc && -f $csrc ]] || { logline "cover_from source not found: ${csrc:-$cover_from}"; return 2; }
+      case "${csrc,,}" in
+        *.jpg|*.jpeg) cfile="$DIR/cover.jpg"; cmime="image/jpeg"; cname="cover.jpg"; cp -- "$csrc" "$cfile" ;;
+        *.png) cfile="$DIR/cover.png"; cmime="image/png"; cname="cover.png"; cp -- "$csrc" "$cfile" ;;
+        *)
+          local cmeta
+          cmeta=$("$PY" "$ROOT/cover.py" "$csrc" "$DIR") \
+            || { logline "cover extract failed: $csrc"; return 2; }
+          IFS=$'\t' read -r cfile cmime cname <<< "$cmeta" ;;
+      esac
+      [[ -n $cfile && -s $cfile ]] || { logline "cover file missing: ${cfile:-}"; return 2; }
+      cmd+=(-attach "$cfile" -metadata:s:t:$nfont mimetype="${cmime:-image/jpeg}")
+      if [[ -n $cname ]]; then cmd+=(-metadata:s:t:$nfont filename="$cname"); fi
+      nfont=$((nfont + 1))
+    fi
+
     cmd+=("$part")
     if ! "${cmd[@]}" >> "$log" 2>&1; then
       rm -f "$part"
@@ -392,7 +574,7 @@ for raw in open(sys.argv[1], encoding='utf-8-sig'):
     line = raw.rstrip('\r\n')
     if not line.strip():
         continue
-    cols = (line.split('\t') + [''] * 9)[:9]
+    cols = (line.split('\t') + [''] * 15)[:15]
     out = '\x1f'.join(c.strip() for c in cols) + '\n'
     sys.stdout.buffer.write(out.encode('utf-8'))
 PY
@@ -402,15 +584,18 @@ ok=0; review=0; failed=0; ran=0
 failed_eps=()
 
 for row in "${ROWS[@]}"; do
-  IFS=$'\x1f' read -r ep target src1 src2 out subs subs_ref sync_args chapters_from <<< "$row"
+  IFS=$'\x1f' read -r ep target src1 src2 out subs subs_ref sync_args chapters_from \
+    subs2 subs2_title audio_order audio_titles cover_from font_dirs <<< "$row"
   [[ -z ${ep:-} || $ep == ep || $ep == \#* ]] && continue
   ep=${ep#0}; ep=${ep#0}; [[ -z $ep ]] && ep=0
   if [[ -n $ONLY && -z ${WANT[$ep]:-} ]]; then continue; fi
   target=$(resolve "$target"); src1=$(resolve "${src1:-}"); src2=$(resolve "${src2:-}")
-  out=$(resolve "${out:-}"); subs=$(resolve "${subs:-}")
+  out=$(resolve "${out:-}"); subs=$(resolve "${subs:-}"); subs2=$(resolve "${subs2:-}")
   ran=$((ran + 1))
   set +e
-  run_episode "$(printf '%03d' "$ep")" "$target" "$src1" "$src2" "$out" "$subs" "${subs_ref:-}" "${sync_args:-}" "${chapters_from:-}"
+  run_episode "$(printf '%03d' "$ep")" "$target" "$src1" "$src2" "$out" "$subs" \
+    "${subs_ref:-}" "${sync_args:-}" "${chapters_from:-}" "${subs2:-}" "${subs2_title:-}" \
+    "${audio_order:-}" "${audio_titles:-}" "${cover_from:-}" "${font_dirs:-}"
   rc=$?
   set -e
   case $rc in

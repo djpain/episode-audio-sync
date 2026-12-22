@@ -1,2 +1,2 @@
-ep	target	src1	src2	out	subs	subs_ref	sync_args	chapters_from
-001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback	src1
+ep	target	src1	src2	out	subs	subs_ref	sync_args	chapters_from	subs2	subs2_title	audio_order	audio_titles	cover_from	font_dirs
+001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback	src1	subs/Ep001-alt.ass	Second subtitle	src1,target,src2	target=Original audio;src2_dts_2ch=FLAC 2ch (from DTS-HD MA 16bit)	src1	fonts

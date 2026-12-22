@@ -17,9 +17,11 @@ For each episode, the script runs these stages in order:
    On failure, the episode stops with `NEEDS_REVIEW`.
 6. `subs`: retime an optional subtitle file to the target timeline. The
    subtitle can also come from a video file that has one text subtitle stream.
+   This stage also copies an optional second subtitle and finds the fonts that
+   the subtitles need.
 7. `chapters`: retime the chapters of one source file to the target timeline.
-8. `mux`: copy the target video, the original audio, the synced FLAC files,
-   the subtitles and the chapters into a new MKV file.
+8. `mux`: copy the target video, the audio tracks, the subtitles, the fonts,
+   the cover image and the chapters into a new MKV file.
 
 The script writes a stage marker in `work/epNNN/` after each stage. A new run
 continues from the first missing marker.
@@ -27,6 +29,7 @@ continues from the first missing marker.
 ## Requirements
 
 - FFmpeg 8 or later, with `ffprobe`.
+- fontconfig, with `fc-scan`, to find the fonts named by subtitles.
 - AutoSync v1.4.2 (commit `b7f7f6d`) from https://github.com/EVA0111/AutoSync.
 - A Python 3.12 virtual environment for AutoSync with `numpy` and `scipy`.
 - A wrapper program `autosync` that runs `AutoSync/autosync.py`.
@@ -92,15 +95,22 @@ episode. The columns are:
 | `subs_ref` | Source that the subtitle file is timed to: `src1`, `src2` or `target`. Default: `src1`. |
 | `sync_args` | Optional extra AutoSync flags for this episode. Example: `--reference-fallback`. Leave empty to skip. |
 | `chapters_from` | Source whose chapters are retimed to the target timeline: `src1` or `src2`. Leave empty to keep the target chapters. |
+| `subs2` | Optional second subtitle file, already timed to the target. The script copies it unchanged. Leave empty to skip. |
+| `subs2_title` | Title of the second subtitle stream. Default: the file name. |
+| `audio_order` | Optional comma list of output audio tracks: `target`, a stream label or a label prefix. Example: `src1,target,src2`. Leave empty for `target` then all synced tracks. |
+| `audio_titles` | Optional semicolon list of title changes: `token=title`. A token is `target` or a stream label. |
+| `cover_from` | Optional cover image: `target`, `src1`, `src2` or an image path. A media file gives its attached picture. |
+| `font_dirs` | Optional colon list of folders with extra fonts for the subtitles. |
 
-Relative paths are relative to the manifest folder. The script uses Python to
-parse the manifest, so empty columns stay empty.
+The last six columns are optional. An old manifest with nine columns still
+works. Relative paths are relative to the manifest folder. The script uses
+Python to parse the manifest, so empty columns stay empty.
 
 Example (`episodes.tsv.example`):
 
 ```
-ep	target	src1	src2	out	subs	subs_ref	sync_args	chapters_from
-001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback	src1
+ep	target	src1	src2	out	subs	subs_ref	sync_args	chapters_from	subs2	subs2_title	audio_order	audio_titles	cover_from	font_dirs
+001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback	src1	subs/Ep001-alt.ass	Second subtitle	src1,target,src2	target=Original audio;src2_dts_2ch=FLAC 2ch (from DTS-HD MA 16bit)	src1	fonts
 ```
 
 ### Make a draft manifest
@@ -175,15 +185,33 @@ these ways:
 
 Supported input formats are `.srt`, `.ass` and `.ssa`. The `subs` stage keeps
 the format. For `.ass` and `.ssa`, it changes only the Start and End fields of
-`Dialogue:` lines. All other lines stay byte-for-byte the same. For an
-embedded subtitle stream, the mux also attaches the source font attachments
-with their original file names and mimetypes. For a separate subtitle file it
-does not attach fonts. If the subtitle uses custom fonts, attach the font
-files to the MKV separately or the player uses a substitute font.
+`Dialogue:` lines. All other lines stay byte-for-byte the same.
 
 The mux copies the source subtitle stream's own title and language tags when
-it has them. Otherwise it uses the subtitle file name and `eng`. The subtitle
-stream has default disposition.
+it has them. Otherwise it uses the subtitle file name and `eng`. The first
+subtitle stream has default disposition.
+
+Set `subs2` to add a second subtitle file. It must already be timed to the
+target; the script copies it unchanged. Use `subs2_title` for its title
+(default: the file name). If it is an ASS file with a `Video File:` line in
+`[Aegisub Project Garbage]`, the name must be the target file name. When it is
+not, the episode stops with `NEEDS_REVIEW`.
+
+### Fonts
+
+The `subs` stage reads the font families named by each ASS subtitle: the
+`Fontname` values in styles and the `\fn` overrides. Fonts that come with the
+subtitle source stay as they are. For each family that is still missing, the
+script searches the `font_dirs` folders in order and copies every file of that
+family from the first folder that has one. It writes the list to
+`work/epNNN/fonts.tsv` and attaches each file to the MKV. When a family is not
+found, the episode fails; the player does not fall back to a default font.
+
+### Cover
+
+Set `cover_from` to add a cover image. Use `src1`, `src2` or `target` to take
+the attached picture stream of that file, or give a path to an image file.
+The image is added as an attachment, not as a video track.
 
 ## Audio titles and chapters
 
@@ -192,6 +220,16 @@ output. If a source stream has no title, the script uses `<description>
 (synced)`. If it has no language, the script uses `jpn`. The target audio
 stream keeps its own title if it has one; otherwise it uses `<target file
 name> original audio`.
+
+Use `audio_order` to set the output audio track order. The tokens are `target`,
+a stream label from `work/epNNN/streams.tsv`, or a label prefix such as `src1`.
+Every audio track must appear exactly once. The first audio track has default
+disposition; the other audio tracks do not. Without `audio_order`, the target
+audio comes first and then the synced tracks.
+
+Use `audio_titles` to set output titles. It is a semicolon list of
+`token=title` items. The token is `target` or a stream label. A title change
+is an error when the token does not match a track in that episode.
 
 Set `chapters_from` to retime the chapters of one source file to the target
 timeline. The `chapters` stage maps each chapter start with the refined plan
@@ -240,6 +278,9 @@ the source files or the plan.
   exists.
 - The source speed differs per episode. The script measures it and does not
   assume a value.
+- Font matching uses the fontconfig family name. A family with a style that
+  is not in the folder still gets the faces that are there; the player can
+  make a synthetic bold or italic.
 
 ## Tests
 
@@ -249,7 +290,7 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-26 unit tests passed on 2026-12-21:
+32 unit tests passed on 2026-12-22:
 
 - 14 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
   joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation, CLI
@@ -258,6 +299,9 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 - 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
   clamping at both ends, snapping in removed material, chapter ends and
   ffmetadata output.
+- 6 tests for `resolve_fonts.py`: ASS style and `\fn` families in order,
+  plain text subtitles, folder order, copying every face of a family, the
+  unresolved family error and the unchanged list when no font is missing.
 
 `tests/make_smoke_slice.sh` builds short slices from three files for a smoke
 test. On the test slice, all stages passed. The output had 6 streams: 1 video
