@@ -1,24 +1,49 @@
 #!/usr/bin/env python3
-"""Classify each lossless work extract by its effective sample precision.
+"""Classify each work extract by its effective sample precision.
 
 Usage: bit_depth.py WORKDIR
 
-For every label in WORKDIR/streams.tsv (column 2) the full extract
-WORKDIR/<label>.mka and WORKDIR/target_audio.mka are decoded to 24-bit packed
-PCM and the low byte of every sample is checked. A label is marked 16 when its
-low byte is always zero in every channel and the target audio is also 16-bit
-aligned (reference-fill sections come from the target); otherwise 24. Writes
-WORKDIR/bit_depth.tsv (label<TAB>16|24). This measures the decoded signal;
-container metadata such as bits_per_raw_sample is not used.
+Every label in WORKDIR/streams.tsv (columns: source path, label, audio-relative
+index) is marked 16 when:
+- its original source stream is lossy (AAC, AC3, MP3, Opus, Vorbis, plain
+  DTS); decoded lossy audio has no meaningful precision below 16 bits; or
+- its extract WORKDIR/<label>.mka has a zero low byte in every decoded 24-bit
+  sample of every channel, and WORKDIR/target_audio.mka is also 16-bit aligned
+  (reference-fill sections come from the target).
+Otherwise the label is marked 24. A target whose audio uses the low byte keeps
+every label at 24-bit. Writes WORKDIR/bit_depth.tsv (label<TAB>16|24). The
+low-byte check measures the decoded signal; container metadata such as
+bits_per_raw_sample is not used.
 
 Needs numpy: run with the AutoSync Python ($AUTOSYNC_PY).
 """
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
+
+LOSSY_CODECS = {'aac', 'ac3', 'eac3', 'mp3', 'mp2', 'opus', 'vorbis'}
+
+
+def source_format(path, index):
+    """codec_name and profile of audio stream a:<index> in the source file."""
+    out = subprocess.run(
+        ['ffprobe', '-v', 'error', '-select_streams', f'a:{index}',
+         '-show_entries', 'stream=codec_name,profile', '-of', 'json', str(path)],
+        capture_output=True, text=True)
+    if out.returncode:
+        raise RuntimeError(f'ffprobe failed: {path}\n{out.stderr[-400:]}')
+    streams = json.loads(out.stdout or '{}').get('streams') or []
+    if not streams:
+        raise RuntimeError(f'no audio stream a:{index} in {path}')
+    return streams[0].get('codec_name', ''), streams[0].get('profile', '')
+
+
+def is_lossy(codec, profile):
+    return codec in LOSSY_CODECS or (codec == 'dts' and (profile or '') != 'DTS-HD MA')
 
 
 def channels_of(path):
@@ -76,10 +101,14 @@ def main():
     args = ap.parse_args()
     workdir = Path(args.workdir)
     labels = []
+    sources = {}
     for line in (workdir / 'streams.tsv').read_text().splitlines():
         cols = line.split('\t')
         if len(cols) >= 2 and cols[1]:
-            labels.append(cols[1])
+            label = cols[1]
+            labels.append(label)
+            idx = int(cols[2]) if len(cols) > 2 and cols[2].strip() else 0
+            sources[label] = (cols[0], idx)
     if not labels:
         raise SystemExit('no audio labels in streams.tsv')
     target = workdir / 'target_audio.mka'
@@ -91,10 +120,17 @@ def main():
         path = workdir / f'{label}.mka'
         if not path.is_file():
             raise SystemExit(f'missing extract: {path}')
-        used = target_used or low_byte_used(path, channels_of(path))
-        bits = 24 if used else 16
+        if target_used:
+            bits, why = 24, 'target audio uses the low byte'
+        else:
+            codec, profile = source_format(*sources[label])
+            if is_lossy(codec, profile):
+                bits, why = 16, f'lossy source ({codec})'
+            else:
+                used = low_byte_used(path, channels_of(path))
+                bits, why = (24, 'measured') if used else (16, 'measured')
         rows.append(f'{label}\t{bits}')
-        print(f'{label}: {bits}-bit effective')
+        print(f'{label}: {bits}-bit effective ({why})')
     (workdir / 'bit_depth.tsv').write_text('\n'.join(rows) + '\n')
 
 
