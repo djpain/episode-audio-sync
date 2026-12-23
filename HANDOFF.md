@@ -38,13 +38,14 @@ Stages, in order, each marked by `work/epNNN/.<stage>.done`:
 `--force` deletes markers and generated audio/plans — avoid unless redoing
 audio from scratch.
 
-The `extract` stage also writes `work/epNNN/bit_depth.tsv` (`label<TAB>16|24`)
-from a full-stream low-byte scan of each source extract and the target audio.
-Labels marked 16 get `--bit-depth 16` on both their AutoSync calls (`sync` and
-the `refine` render-plan), so their `fix_<label>/synced.flac` is 16-bit FLAC
-with triangular dither; other labels, a 24-bit target, and missing entries stay
-24-bit. This needs the AutoSync fork (`djpain/AutoSync`, branch `feat/bit-depth`,
-commit `f111e66`).
+The `extract` stage also writes `work/epNNN/bit_depth.tsv` (`label<TAB>16|24`):
+lossy original sources (AAC, AC3, MP3, Opus, Vorbis, plain DTS) are marked 16,
+and lossless ones by a full-stream low-byte scan of the extract and the target
+audio. Labels marked 16 get `--bit-depth 16` on both their AutoSync calls
+(`sync` and the `refine` render-plan), so their `fix_<label>/synced.flac` is
+16-bit FLAC with triangular dither; other labels, a 24-bit target, and missing
+entries stay 24-bit. This needs the AutoSync fork (`djpain/AutoSync`, branch
+`feat/bit-depth`, commit `f111e66`).
 To re-render an existing episode at 16-bit without re-running refine: run
 `bit_depth.py` on its work dir, move each 16-bit label's old `synced.flac`
 aside, render it from the existing plan

@@ -40,9 +40,14 @@ class BitDepthTest(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def run_scan(self, labels):
-        (self.td / 'streams.tsv').write_text(
-            ''.join(f'src\t{label}\t0\tdesc\t\t\n' for label in labels))
+    def run_scan(self, labels, sources=None):
+        # sources: label -> (source file, audio-relative index); default the
+        # extract itself (FLAC, so the measured rule applies).
+        lines = []
+        for label in labels:
+            src, idx = (sources or {}).get(label, (self.td / f'{label}.mka', 0))
+            lines.append(f'{src}\t{label}\t{idx}\tdesc\t\t\n')
+        (self.td / 'streams.tsv').write_text(''.join(lines))
         return subprocess.run([sys.executable, str(ROOT / 'bit_depth.py'), str(self.td)],
                               capture_output=True, text=True)
 
@@ -59,6 +64,16 @@ class BitDepthTest(unittest.TestCase):
         got = dict(line.split('\t') for line in
                    (self.td / 'bit_depth.tsv').read_text().splitlines())
         self.assertEqual(got, {'a16': '16', 'a24': '24', 'a16pad': '16'})
+
+    def test_lossy_source_is_16_even_with_full_precision_extract(self):
+        make(self.td / 'source_aac.mka', *self.SINE, '-ac', '2', '-c:a', 'aac', '-b:a', '128k')
+        # Extracting AAC to 24-bit FLAC fills the low byte; the source is lossy.
+        make(self.td / 'aac_label.mka', '-i', str(self.td / 'source_aac.mka'),
+             '-c:a', 'flac', '-sample_fmt', 's32')
+        r = self.run_scan(['aac_label'],
+                          {'aac_label': (self.td / 'source_aac.mka', 0)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.td / 'bit_depth.tsv').read_text(), 'aac_label\t16\n')
 
     def test_24_bit_target_keeps_every_label_24(self):
         make(self.td / 'a16.mka', *self.SINE, '-ac', '2', '-c:a', 'flac', '-sample_fmt', 's16')
