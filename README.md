@@ -29,11 +29,23 @@ For each episode, the script runs these stages in order:
 The script writes a stage marker in `work/epNNN/` after each stage. A new run
 continues from the first missing marker.
 
+At the end of `extract`, `bit_depth.py` decodes each source extract and the
+target audio to 24-bit PCM and checks whether any sample low byte is non-zero.
+A track is marked 16-bit when its low byte is always zero and the target audio
+is also 16-bit aligned (reference-fill sections come from the target); its
+`sync` and `refine` renders then pass `--bit-depth 16` to AutoSync, which
+writes a 16-bit FLAC with triangular dither instead of 24-bit. Tracks that use
+the low byte, tracks with a 24-bit target, and tracks with no scan result stay
+24-bit. The decision is written to `work/epNNN/bit_depth.tsv`.
+
 ## Requirements
 
 - FFmpeg 8 or later, with `ffprobe`.
 - fontconfig, with `fc-scan`, to find the fonts named by subtitles.
-- AutoSync v1.4.2 (commit `b7f7f6d`) from https://github.com/EVA0111/AutoSync.
+- AutoSync v1.4.2 with the `--bit-depth` option: fork
+  https://github.com/djpain/AutoSync, branch `feat/bit-depth`, commit
+  `f111e66` (based on upstream `b7f7f6d`). Upstream
+  https://github.com/EVA0111/AutoSync at `b7f7f6d` does not have the flag.
 - A Python 3.12 virtual environment for AutoSync with `numpy` and `scipy`.
 - A wrapper program `autosync` that runs `AutoSync/autosync.py`.
 
@@ -418,7 +430,7 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-62 unit tests pass (2026-12-22):
+65 unit tests pass (2026-12-23):
 
 - 18 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
   joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation,
@@ -435,6 +447,9 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 - 11 more tests: `fit_subs.py` Whisper onset filtering and baseline shift,
   `song_overrides.py` lag fit / pairing, `verify_subs.py` cache reuse, and
   repeated `retime_subs.py --overrides`.
+- 3 tests for `bit_depth.py`: 16-bit vs 24-bit detection (including a 24-bit
+  container whose samples are only 16-bit aligned), a 24-bit target forcing
+  24-bit, and an undecodable file failing.
 
 `tests/make_smoke_slice.sh` builds short slices from three files for a smoke
 test. On the test slice, all stages passed. The output had 6 streams: 1 video

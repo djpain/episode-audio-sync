@@ -10,7 +10,8 @@ neutral labels (`src1`, `src2`, `sub1`, `sub2`).
 ## Environments
 
 - Pipeline (`sync-episodes.sh`): system `python3` for the helper scripts; it
-  needs no extra packages.
+  needs no extra packages. `bit_depth.py` needs numpy, so the script runs it
+  with `$PY` (the AutoSync Python) right after extract.
 - `~/src/AutoSync/AutoSync/.venv/bin/python`: has `numpy` / `scipy` — use it
   for `verify_sync.py`, `refine_plan.py` and any cross-correlation / onset
   analysis. This is also `$AUTOSYNC_PY` (the default in the script).
@@ -36,6 +37,22 @@ Stages, in order, each marked by `work/epNNN/.<stage>.done`:
 `sync-episodes.sh --manifest local/epNNN.tsv --work work --only N [--stop-after STAGE]`.
 `--force` deletes markers and generated audio/plans — avoid unless redoing
 audio from scratch.
+
+The `extract` stage also writes `work/epNNN/bit_depth.tsv` (`label<TAB>16|24`)
+from a full-stream low-byte scan of each source extract and the target audio.
+Labels marked 16 get `--bit-depth 16` on both their AutoSync calls (`sync` and
+the `refine` render-plan), so their `fix_<label>/synced.flac` is 16-bit FLAC
+with triangular dither; other labels, a 24-bit target, and missing entries stay
+24-bit. This needs the AutoSync fork (`djpain/AutoSync`, branch `feat/bit-depth`,
+commit `f111e66`).
+To re-render an existing episode at 16-bit without re-running refine: run
+`bit_depth.py` on its work dir, move each 16-bit label's old `synced.flac`
+aside, render it from the existing plan
+(`autosync --render-plan work/epNNN/fix_<label>/plan.json <sync_args> --bit-depth 16`),
+then `rm -f work/epNNN/.verify.done work/epNNN/.mux.done`, move the old output
+MKV aside and rerun (verify + mux). Do not delete `fix_*` and re-run refine:
+`refine_plan.py` can replace a hand-corrected plan with one rebuilt from `out_*`.
+Subtitle and chapter stages stay valid.
 
 To redo only subtitles + mux after a subtitle edit:
 1. Regenerate the synced `.ass` (see Subtitle method).
