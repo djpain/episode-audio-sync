@@ -90,6 +90,13 @@ resolve() {
 stage_done() { [[ $FORCE -eq 0 && -f "$DIR/.$1.done" ]]; }
 mark() { touch "$DIR/.$1.done"; }
 past() { [[ $1 == "$STOP_AFTER" ]]; }
+bit_depth_for() {  # label -> 16 or 24 (24 when the extract was not scanned)
+  local bd=''
+  if [[ -f "$DIR/bit_depth.tsv" ]]; then
+    bd=$(awk -F'\t' -v l="$1" '$1 == l {print $2; exit}' "$DIR/bit_depth.tsv")
+  fi
+  printf '%s' "${bd:-24}"
+}
 
 # Wait for "pid:label" list; returns 1 if any job failed.
 wait_jobs() {
@@ -154,7 +161,7 @@ run_episode() {
     rm -f "$DIR"/.*.done
     rm -rf "$DIR"/out_* "$DIR"/fix_* "$DIR"/streams.tsv "$DIR"/subtitles.* "$DIR"/chapters.ffmeta \
       "$DIR"/subtitle_src.* "$DIR"/subtitle.meta "$DIR"/fonts "$DIR"/fonts.tsv \
-      "$DIR"/subtitles2.* "$DIR"/subs2.meta "$DIR"/cover.jpg "$DIR"/cover.png
+      "$DIR"/subtitles2.* "$DIR"/subs2.meta "$DIR"/cover.jpg "$DIR"/cover.png "$DIR"/bit_depth.tsv
   fi
 
   # ---- probe ------------------------------------------------------------
@@ -194,6 +201,8 @@ run_episode() {
       jobs+=("$!:extract_$label")
     done < "$DIR/streams.tsv"
     wait_jobs "${jobs[@]}" || { logline "source audio extract failed"; return 2; }
+    "$PY" "$ROOT/bit_depth.py" "$DIR" >> "$log" 2>&1 \
+      || { logline "bit depth detection failed"; return 2; }
     mark extract
   fi
   past extract && { echo "ep$ep: stopped after extract"; return 0; }
@@ -204,9 +213,11 @@ run_episode() {
     local jobs=() label
     for label in "${LABELS[@]}"; do
       rm -rf "$DIR/out_$label"
+      local -a bdargs=()
+      if [[ $(bit_depth_for "$label") == 16 ]]; then bdargs=(--bit-depth 16); fi
       ( timeout "$TIMEOUT" "$AUTOSYNC" --audio "$DIR/$label.mka" --audio-stream 0 \
           --reference "$DIR/target_audio.mka" --audio-only \
-          ${extra[@]+"${extra[@]}"} \
+          ${extra[@]+"${extra[@]}"} ${bdargs[@]+"${bdargs[@]}"} \
           --out "$DIR/out_$label" ) > "$DIR/out_$label.log" 2>&1 &
       jobs+=("$!:sync_$label")
     done
@@ -223,8 +234,10 @@ run_episode() {
       || { logline "refine_plan.py failed"; return 2; }
     local jobs=() label
     for label in "${LABELS[@]}"; do
+      local -a bdargs=()
+      if [[ $(bit_depth_for "$label") == 16 ]]; then bdargs=(--bit-depth 16); fi
       ( timeout "$TIMEOUT" "$AUTOSYNC" --render-plan "$DIR/fix_$label/plan.json" \
-          ${extra[@]+"${extra[@]}"} ) \
+          ${extra[@]+"${extra[@]}"} ${bdargs[@]+"${bdargs[@]}"} ) \
         > "$DIR/fix_$label.log" 2>&1 &
       jobs+=("$!:render_$label")
     done
