@@ -78,7 +78,7 @@ def merge_intervals(intervals, gap=0.0):
     return [tuple(x) for x in out]
 
 
-def cue_windows(cues, before=2.0, after=4.0):
+def cue_windows(cues, before=4.0, after=4.0):
     """Merged detection windows around the cues."""
     return merge_intervals([(max(0.0, c['start'] - before), c['end'] + after)
                             for c in cues])
