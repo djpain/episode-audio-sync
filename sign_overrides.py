@@ -70,7 +70,7 @@ def parse_ass_cues(text, style=STYLE):
 
 def merge_intervals(intervals, gap=0.0):
     out = []
-    for a, b in sorted(intervals):
+    for a, b in sorted((float(x[0]), float(x[1])) for x in intervals):
         if out and a <= out[-1][1] + gap:
             out[-1][1] = max(out[-1][1], b)
         else:

@@ -55,6 +55,10 @@ class ParseTest(unittest.TestCase):
                          [(1, 2), (2.5, 3), (5, 6)])
         self.assertEqual(so.merge_intervals([(1, 3), (2, 4)]), [(1, 4)])
 
+    def test_merge_intervals_accepts_json_lists(self):
+        # the detect cache stores windows as lists; mixed tuple/list input crashed
+        self.assertEqual(so.merge_intervals([[1, 3], (2, 4)]), [(1, 4)])
+
     def test_cue_windows_merge_overlaps(self):
         cues = so.parse_ass_cues(ASS, 'mactitle')
         w = so.cue_windows(cues)
