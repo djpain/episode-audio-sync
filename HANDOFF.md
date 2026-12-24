@@ -28,9 +28,14 @@ neutral labels (`src1`, `src2`, `sub1`, `sub2`).
 
 ## Manifest and stages
 
-16 tab-separated columns:
-`ep  target  src1  src2  out  subs  subs_ref  sync_args  chapters_from  subs2  subs2_title  audio_order  audio_titles  cover_from  font_dirs  subs_title`
-(`local/ep003.tsv` is the current worked example.)
+19 tab-separated columns:
+`ep  target  src1  src2  out  subs  subs_ref  sync_args  chapters_from  subs2  subs2_title  audio_order  audio_titles  cover_from  font_dirs  subs_title  subs_plan  subs_overrides  subs2_overrides`
+(`local/ep003.tsv` is the current worked example.) The last three columns are
+optional: `subs_plan` retimes `subs` and `subs2` from raw source ASS files
+through that plan; `subs_overrides` and `subs2_overrides` are colon lists of
+override JSON files. Like `subs_title`, these columns are optional and 16- or
+9-column manifests still work. When set, a newer source/plan/override file
+than `.subs.done` redoes subs and mux automatically (markers are removed).
 
 Stages, in order, each marked by `work/epNNN/.<stage>.done`:
 `probe -> extract -> sync -> refine -> verify -> subs -> chapters -> mux`.

@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Integration tests for sync-episodes.sh subtitle retime columns.
+
+Run: python3 -m unittest discover -s tests -v
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / 'sync-episodes.sh'
+
+COLS = ['ep', 'target', 'src1', 'src2', 'out', 'subs', 'subs_ref',
+        'sync_args', 'chapters_from', 'subs2', 'subs2_title', 'audio_order',
+        'audio_titles', 'cover_from', 'font_dirs', 'subs_title',
+        'subs_plan', 'subs_overrides', 'subs2_overrides']
+
+ASS = """[Script Info]
+ScriptType: v4.00+
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize
+Style: def2,,20
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:05.00,0:00:06.00,def2,,0,0,0,,Hello
+Dialogue: 0,0:00:15.00,0:00:16.00,def2,,0,0,0,,World
+"""
+
+PLAN = {'segments': [
+    {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
+     'source_start': 4.0, 'speed': 1.0},
+    {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
+     'source_start': 14.0, 'speed': 1.0},
+]}
+
+
+def need_tools():
+    missing = [t for t in ('bash', 'ffmpeg', 'ffprobe') if not shutil.which(t)]
+    return f'missing {", ".join(missing)}' if missing else ''
+
+
+@unittest.skipIf(need_tools(), need_tools())
+class SubsStageTest(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.d = Path(self.td.name)
+        self.work = self.d / 'work'
+        self.ep = self.work / 'ep001'
+        self.ep.mkdir(parents=True)
+        for stage in ('probe', 'extract', 'sync', 'refine', 'verify'):
+            (self.ep / f'.{stage}.done').touch()
+        (self.ep / 'streams.tsv').write_text('')
+        self.target = self.d / 'target.mkv'
+        self.target.write_bytes(b'0')
+        self.raw1 = self.d / 'raw1.ass'
+        self.raw1.write_text(ASS, encoding='utf-8')
+        self.raw2 = self.d / 'raw2.ass'
+        self.raw2.write_text(ASS, encoding='utf-8')
+        self.plan = self.d / 'plan.json'
+        self.plan.write_text(json.dumps(PLAN), encoding='utf-8')
+        self.ov_hello = self.d / 'ov_hello.json'
+        self.ov_hello.write_text(json.dumps([
+            {'style': 'def2', 'text': 'Hello', 'old_start': 1.0,
+             'start': 7.0, 'end': 8.0}]), encoding='utf-8')
+        self.ov_world = self.d / 'ov_world.json'
+        self.ov_world.write_text(json.dumps([
+            {'style': 'def2', 'text': 'World', 'old_start': 11.0,
+             'start': 12.0, 'end': 13.0}]), encoding='utf-8')
+        self.ov2 = self.d / 'ov2.json'
+        self.ov2.write_text(json.dumps([
+            {'style': 'def2', 'text': 'Hello', 'old_start': 1.0,
+             'start': 2.0, 'end': 3.0}]), encoding='utf-8')
+        self.out = self.d / 'out.mkv'
+        self.manifest = self.d / 'manifest.tsv'
+
+    def write_manifest(self, ncols=19, **values):
+        row = {c: '' for c in COLS}
+        row.update(ep='001', target=str(self.target), out=str(self.out),
+                   subs=str(self.raw1), subs_ref='target')
+        for k, v in values.items():
+            row[k] = str(v)
+        names = COLS[:ncols]
+        self.manifest.write_text(
+            '\t'.join(names) + '\n' + '\t'.join(row[n] for n in names) + '\n',
+            encoding='utf-8')
+
+    def run_subs(self):
+        env = os.environ.copy()
+        env['AUTOSYNC_PY'] = sys.executable
+        env['AUTOSYNC_BIN'] = shutil.which('true') or '/bin/true'
+        return subprocess.run(
+            ['bash', str(SCRIPT), '--manifest', str(self.manifest),
+             '--work', str(self.work), '--only', '1', '--stop-after', 'subs'],
+            env=env, capture_output=True, text=True)
+
+    def log(self):
+        return (self.ep / 'run.log').read_text(encoding='utf-8')
+
+    def test_legacy_16_columns_copies_target_timed(self):
+        self.write_manifest(ncols=16, subs2=str(self.raw2))
+        cp = self.run_subs()
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        self.assertEqual((self.ep / 'subtitles.ass').read_bytes(),
+                         self.raw1.read_bytes())
+        self.assertEqual((self.ep / 'subtitles2.ass').read_bytes(),
+                         self.raw2.read_bytes())
+        self.assertTrue((self.ep / '.subs.done').exists())
+
+    def test_plan_and_overrides_retime_both_tracks(self):
+        self.write_manifest(
+            subs=str(self.raw1), subs2=str(self.raw2),
+            subs_plan=str(self.plan),
+            subs_overrides=f'{self.ov_hello}:{self.ov_world}',
+            subs2_overrides=str(self.ov2))
+        cp = self.run_subs()
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        text1 = (self.ep / 'subtitles.ass').read_text(encoding='utf-8')
+        text2 = (self.ep / 'subtitles2.ass').read_text(encoding='utf-8')
+        self.assertIn('Dialogue: 0,0:00:07.00,0:00:08.00,def2,,0,0,0,,Hello',
+                      text1)
+        self.assertIn('Dialogue: 0,0:00:12.00,0:00:13.00,def2,,0,0,0,,World',
+                      text1)
+        self.assertIn('Dialogue: 0,0:00:02.00,0:00:03.00,def2,,0,0,0,,Hello',
+                      text2)
+        self.assertIn('Dialogue: 0,0:00:11.00,0:00:12.00,def2,,0,0,0,,World',
+                      text2)
+
+    def test_overrides_without_plan_use_ref_plan(self):
+        self.ep.joinpath('fix_src1').mkdir()
+        (self.ep / 'fix_src1' / 'plan.json').write_text(
+            json.dumps(PLAN), encoding='utf-8')
+        (self.ep / 'streams.tsv').write_text(
+            f'{self.d / "s.mkv"}\tsrc1\t0\tdesc\tlang\n')
+        self.write_manifest(subs_ref='src1',
+                            subs_overrides=str(self.ov_hello))
+        cp = self.run_subs()
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        text = (self.ep / 'subtitles.ass').read_text(encoding='utf-8')
+        self.assertIn('Dialogue: 0,0:00:07.00,0:00:08.00,def2,,0,0,0,,Hello',
+                      text)
+        self.assertIn('Dialogue: 0,0:00:11.00,0:00:12.00,def2,,0,0,0,,World',
+                      text)
+
+    def test_missing_override_fails_cleanly(self):
+        self.write_manifest(subs_plan=str(self.plan),
+                            subs_overrides=str(self.d / 'nope.json'))
+        cp = self.run_subs()
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn('override not found', self.log())
+        self.assertFalse((self.ep / 'subtitles.ass').exists())
+        self.assertFalse((self.ep / '.subs.done').exists())
+
+    def test_missing_plan_fails_cleanly(self):
+        self.write_manifest(subs_plan=str(self.d / 'nope.json'),
+                            subs_overrides=str(self.ov_hello))
+        cp = self.run_subs()
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn('plan not found', self.log())
+        self.assertFalse((self.ep / 'subtitles.ass').exists())
+        self.assertFalse((self.ep / '.subs.done').exists())
+
+    def test_bad_override_leaves_no_partial_output(self):
+        bad = self.d / 'bad.json'
+        bad.write_text(json.dumps([
+            {'style': 'def2', 'text': 'Missing', 'old_start': 1.0,
+             'start': 2.0, 'end': 3.0}]), encoding='utf-8')
+        self.write_manifest(subs_plan=str(self.plan),
+                            subs_overrides=str(bad))
+        cp = self.run_subs()
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn('retime_subs failed', self.log())
+        self.assertFalse((self.ep / 'subtitles.ass').exists())
+        self.assertFalse((self.ep / '.subtitles.tmp.ass').exists())
+        self.assertFalse((self.ep / '.subs.done').exists())
+
+    def test_changed_input_invalidates_subs_and_mux_markers(self):
+        self.write_manifest(subs_plan=str(self.plan),
+                            subs_overrides=str(self.ov_hello))
+        cp = self.run_subs()
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        (self.ep / '.mux.done').touch()
+        self.ov_hello.write_text(json.dumps([
+            {'style': 'def2', 'text': 'Hello', 'old_start': 1.0,
+             'start': 9.0, 'end': 9.5}]), encoding='utf-8')
+        future = (self.ep / '.subs.done').stat().st_mtime + 60
+        os.utime(self.ov_hello, (future, future))
+        cp = self.run_subs()
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        self.assertFalse((self.ep / '.mux.done').exists())
+        self.assertIn('redoing subs and mux', self.log())
+        text = (self.ep / 'subtitles.ass').read_text(encoding='utf-8')
+        self.assertIn('Dialogue: 0,0:00:09.00,0:00:09.50,def2,,0,0,0,,Hello',
+                      text)
+
+
+if __name__ == '__main__':
+    unittest.main()

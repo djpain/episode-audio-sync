@@ -119,16 +119,19 @@ episode. The columns are:
 | `cover_from` | Optional cover image: `target`, `src1`, `src2` or an image path. A media file gives its attached picture. |
 | `font_dirs` | Optional colon list of folders with extra fonts for the subtitles. |
 | `subs_title` | Optional title of the first subtitle stream. Default: the source title tag or the file name. |
+| `subs_plan` | Optional plan JSON used to retime `subs` and `subs2` from their source timeline. When empty, `subs` uses the copy or `subs_ref` plan as before and `subs2` is copied. |
+| `subs_overrides` | Optional colon list of `retime_subs.py --overrides` JSON files for `subs`. Needs `subs_plan` unless `subs_ref` is not `target`. |
+| `subs2_overrides` | Optional colon list of `retime_subs.py --overrides` JSON files for `subs2`. Needs `subs_plan`; with `subs2_overrides` set, `subs2` is retimed instead of copied. |
 
-The last seven columns are optional. An old manifest with nine columns still
+The last ten columns are optional. An old manifest with nine columns still
 works. Relative paths are relative to the manifest folder. The script uses
 Python to parse the manifest, so empty columns stay empty.
 
 Example (`episodes.tsv.example`):
 
 ```
-ep	target	src1	src2	out	subs	subs_ref	sync_args	chapters_from	subs2	subs2_title	audio_order	audio_titles	cover_from	font_dirs	subs_title
-001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback	src1	subs/Ep001-alt.ass	Second subtitle	src1,target,src2	target=Original audio;src2_dts_2ch=FLAC 2ch (from DTS-HD MA 16bit)	src1	fonts	First subtitle
+ep	target	src1	src2	out	subs	subs_ref	sync_args	chapters_from	subs2	subs2_title	audio_order	audio_titles	cover_from	font_dirs	subs_title	subs_plan	subs_overrides	subs2_overrides
+001	target.mkv	source1.mkv	source2.mkv	out/Ep001_merged.mkv	subs/Ep001.srt	src1	--reference-fallback	src1	subs/Ep001-alt.ass	Second subtitle	src1,target,src2	target=Original audio;src2_dts_2ch=FLAC 2ch (from DTS-HD MA 16bit)	src1	fonts	First subtitle	plans/Ep001_plan.json	subs/Ep001_overrides.json	subs/Ep001-alt_overrides.json
 ```
 
 ### Make a draft manifest
@@ -220,6 +223,29 @@ target; the script copies it unchanged. Use `subs2_title` for its title
 (default: the file name). If it is an ASS file with a `Video File:` line in
 `[Aegisub Project Garbage]`, the name must be the target file name. When it is
 not, the episode stops with `NEEDS_REVIEW`.
+
+### Sign overrides in the pipeline
+
+The three trailing columns make the `subs` stage retime raw source subtitle
+files and apply override files itself:
+
+- `subs_plan` is a plan JSON. When set, `subs` and `subs2` are treated as raw
+  source-timeline files and both are retimed through `retime_subs.py` with that
+  plan, even when `subs_ref` is `target`. `subs2` is no longer copied.
+- `subs_overrides` and `subs2_overrides` are colon lists of override JSON files
+  (the `--overrides` format from `retime_subs.py`). One list entry per file;
+  repeat `--overrides` in order.
+- With `subs_overrides` set and `subs_plan` empty, `subs` uses the existing
+  `subs_ref` plan (`fix_<label>/plan.json`). That needs `subs_ref` to be a
+  source, not `target`; `subs2_overrides` always needs `subs_plan`.
+- Leave the columns empty to keep the copy behaviour. A missing plan or
+  override file stops the `subs` stage with a log line and writes no subtitle
+  output.
+- When any of these columns is set and any input (subtitle source, plan or
+  override) is newer than `.subs.done`, the next run removes `.subs.done` and
+  `.mux.done` and redoes the subs and mux stages. Switching to an older file
+  or removing an override is not detected by the timestamp check; in that
+  case remove the markers by hand.
 
 ### Fonts
 

@@ -16,6 +16,15 @@
 # target chapters).
 # Optional columns after chapters_from:
 #   subs2 <TAB> subs2_title <TAB> audio_order <TAB> audio_titles <TAB> cover_from <TAB> font_dirs <TAB> subs_title
+# Optional trailing columns:
+#   subs_plan <TAB> subs_overrides <TAB> subs2_overrides
+# subs_plan is the plan JSON used to retime the subtitle source files (subs
+# and subs2) instead of copying them. subs_overrides and subs2_overrides are
+# colon lists of retime_subs.py --overrides JSON files. Setting subs_plan or
+# subs_overrides retimes the subs input through subs_plan (or the subs_ref
+# fixplan when subs_ref is not target); setting subs_plan or subs2_overrides
+# retimes subs2 through subs_plan. Leave the three columns empty to keep the
+# copy behaviour.
 # subs2 is a second subtitle file already timed to the target (copied as is;
 # title from subs2_title, default: the file name). audio_order is a comma list
 # of output audio tokens: target, a label or a label prefix (for example
@@ -87,6 +96,18 @@ resolve() {
   [[ $p == /* ]] && printf '%s' "$p" || printf '%s/%s' "$MANIFEST_DIR" "$p"
 }
 
+resolve_list() {  # colon list of paths -> colon list with each resolved
+  local list=$1 item out="" first=1
+  [[ -z $list ]] && { printf ''; return; }
+  local -a items=()
+  IFS=':' read -r -a items <<< "$list"
+  for item in "${items[@]}"; do
+    item=$(resolve "$item")
+    if (( first )); then out=$item; first=0; else out="$out:$item"; fi
+  done
+  printf '%s' "$out"
+}
+
 stage_done() { [[ $FORCE -eq 0 && -f "$DIR/.$1.done" ]]; }
 mark() { touch "$DIR/.$1.done"; }
 past() { [[ $1 == "$STOP_AFTER" ]]; }
@@ -111,6 +132,7 @@ wait_jobs() {
 run_episode() {
   local ep=$1 target=$2 src1=$3 src2=$4 out=$5 subs=$6 subs_ref=$7 sync_args=${8:-} chapters_from=${9:-}
   local subs2=${10:-} subs2_title=${11:-} audio_order=${12:-} audio_titles=${13:-} cover_from=${14:-} font_dirs=${15:-} subs_title=${16:-}
+  local subs_plan=${17:-} subs_overrides=${18:-} subs2_overrides=${19:-}
   local -a extra=()
   [[ -n $sync_args ]] && read -r -a extra <<< "$sync_args"
   DIR="$WORK/ep$ep"
@@ -134,6 +156,9 @@ run_episode() {
     [[ -n $audio_titles ]] && echo "      audio_titles=$audio_titles"
     [[ -n $cover_from ]] && echo "      cover_from=$cover_from"
     [[ -n $font_dirs ]] && echo "      font_dirs=$font_dirs"
+    [[ -n $subs_plan ]] && echo "      subs_plan=$subs_plan"
+    [[ -n $subs_overrides ]] && echo "      subs_overrides=$subs_overrides"
+    [[ -n $subs2_overrides ]] && echo "      subs2_overrides=$subs2_overrides"
     [[ -n $src1 ]] && "$PY" "$ROOT/pick_streams.py" src1 "$src1" | sed 's/^/      stream: /'
     [[ -n $src2 ]] && "$PY" "$ROOT/pick_streams.py" src2 "$src2" | sed 's/^/      stream: /'
     local done_list=""
@@ -261,10 +286,29 @@ run_episode() {
   past verify && { echo "ep$ep: stopped after verify"; return 0; }
 
   # ---- subs -------------------------------------------------------------
+  # When the retime columns are set, newer plan/override/source inputs redo
+  # the subs and mux stages.
+  if stage_done subs && [[ -n $subs_plan || -n $subs_overrides || -n $subs2_overrides ]]; then
+    local -a sin=("$subs" "$subs2" "$subs_plan") sin_list=()
+    local sin_fone
+    for sin_fone in "$subs_overrides" "$subs2_overrides"; do
+      [[ -z $sin_fone ]] && continue
+      IFS=':' read -r -a sin_list <<< "$sin_fone"
+      sin_ov+=("${sin_list[@]}")
+    done
+    sin=("${sin[@]}" "${sin_ov[@]}")
+    for sin_fone in "${sin[@]}"; do
+      if [[ -n $sin_fone && -f $sin_fone && $sin_fone -nt "$DIR/.subs.done" ]]; then
+        logline "subtitle inputs newer than .subs.done; redoing subs and mux"
+        rm -f "$DIR/.subs.done" "$DIR/.mux.done"
+        break
+      fi
+    done
+  fi
   if ! stage_done subs; then
     logline "subtitles (${subs:-none} ref=${subs_ref:-src1})"
-    rm -f "$DIR"/subtitles.* "$DIR"/subtitle_src.* "$DIR"/subtitle.meta "$DIR"/fonts.tsv \
-      "$DIR"/subtitles2.* "$DIR"/subs2.meta
+    rm -f "$DIR"/subtitles.* "$DIR"/subtitles2.* "$DIR"/subtitle_src.* "$DIR"/subtitle.meta \
+      "$DIR"/fonts.tsv "$DIR"/subs2.meta
     rm -rf "$DIR"/fonts
     local sub1_file="" sub2_file="" sub2_ext=""
     if [[ -n $subs ]]; then
@@ -278,7 +322,39 @@ run_episode() {
           IFS=$'\t' read -r _ _ ext < "$DIR/subtitle.meta"
           s_in="$DIR/subtitle_src$ext" ;;
       esac
-      if [[ $ref == target ]]; then
+      local plan="$subs_plan" ov o
+      local -a ovargs=() ovs=()
+      if [[ -n $subs_overrides ]]; then
+        IFS=':' read -r -a ovs <<< "$subs_overrides"
+        for o in "${ovs[@]}"; do
+          [[ -n $o ]] || { logline "subs_overrides has an empty path"; return 2; }
+          [[ -f $o ]] || { logline "subs override not found: $o"; return 2; }
+          ovargs+=(--overrides "$o")
+        done
+        if (( ${#ovargs[@]} == 0 )); then logline "subs_overrides has no files"; return 2; fi
+      fi
+      if [[ -n $plan || ${#ovargs[@]} -gt 0 ]]; then
+        if [[ -z $plan ]]; then
+          if [[ $ref == target ]]; then
+            logline "subs_overrides requires subs_plan when subs_ref is target"; return 2
+          fi
+          for l in "${LABELS[@]}"; do
+            if [[ $l == "$ref" || $l == "$ref"_* ]]; then ref_label=$l; break; fi
+          done
+          if [[ -z $ref_label ]]; then
+            logline "no audio label matches subs_ref=$ref (labels: ${LABELS[*]})"; return 2
+          fi
+          plan="$DIR/fix_$ref_label/plan.json"
+        fi
+        [[ -f $plan ]] || { logline "subs plan not found: $plan"; return 2; }
+        local tmp="$DIR/.subtitles.tmp$ext"
+        rm -f "$tmp"
+        "$PY" "$ROOT/retime_subs.py" "$plan" "$s_in" "$tmp" \
+          ${ovargs[@]+"${ovargs[@]}"} > "$DIR/subs.log" 2>&1 \
+          || { rm -f "$tmp"; logline "retime_subs failed (see subs.log)"; return 2; }
+        mv -- "$tmp" "$DIR/subtitles$ext" \
+          || { rm -f "$tmp"; logline "subtitle write failed"; return 2; }
+      elif [[ $ref == target ]]; then
         # Subtitles already timed to the target video: use them as they are.
         cp -- "$s_in" "$DIR/subtitles$ext" || { logline "subtitle copy failed"; return 2; }
       else
@@ -300,11 +376,36 @@ run_episode() {
         .srt|.ass|.ssa) ;;
         *) logline "subs2 must be .srt, .ass or .ssa: $subs2"; return 2 ;;
       esac
-      cp -- "$subs2" "$DIR/subtitles2$sub2_ext" || { logline "subs2 copy failed"; return 2; }
+      local plan2="$subs_plan" o2
+      local -a ov2args=() ovs2=()
+      if [[ -n $subs2_overrides ]]; then
+        IFS=':' read -r -a ovs2 <<< "$subs2_overrides"
+        for o2 in "${ovs2[@]}"; do
+          [[ -n $o2 ]] || { logline "subs2_overrides has an empty path"; return 2; }
+          [[ -f $o2 ]] || { logline "subs2 override not found: $o2"; return 2; }
+          ov2args+=(--overrides "$o2")
+        done
+        if (( ${#ov2args[@]} == 0 )); then logline "subs2_overrides has no files"; return 2; fi
+      fi
+      if [[ -n $plan2 || ${#ov2args[@]} -gt 0 ]]; then
+        if [[ -z $plan2 ]]; then
+          logline "subs2_overrides requires subs_plan"; return 2
+        fi
+        [[ -f $plan2 ]] || { logline "subs2 plan not found: $plan2"; return 2; }
+        local tmp2="$DIR/.subtitles2.tmp$sub2_ext"
+        rm -f "$tmp2"
+        "$PY" "$ROOT/retime_subs.py" "$plan2" "$subs2" "$tmp2" \
+          ${ov2args[@]+"${ov2args[@]}"} > "$DIR/subs2.log" 2>&1 \
+          || { rm -f "$tmp2"; logline "retime_subs failed for subs2 (see subs2.log)"; return 2; }
+        mv -- "$tmp2" "$DIR/subtitles2$sub2_ext" \
+          || { rm -f "$tmp2"; logline "subs2 write failed"; return 2; }
+      else
+        cp -- "$subs2" "$DIR/subtitles2$sub2_ext" || { logline "subs2 copy failed"; return 2; }
+      fi
       sub2_file="$DIR/subtitles2$sub2_ext"
       if [[ $sub2_ext == .ass || $sub2_ext == .ssa ]]; then
         local vf=""
-        vf=$(awk -F': *' 'tolower($1)=="video file" {print $2; exit}' "$subs2" | tr -d '\r')
+        vf=$(awk -F': *' 'tolower($1)=="video file" {print $2; exit}' "$sub2_file" | tr -d '\r')
         vf=${vf%"${vf##*[![:space:]]}"}
         if [[ -n $vf && $(basename -- "$vf") != $(basename -- "$target") ]]; then
           logline "subs2 Video File header ($vf) is not the target ($(basename -- "$target")); timing needs review"
@@ -591,7 +692,7 @@ for raw in open(sys.argv[1], encoding='utf-8-sig'):
     line = raw.rstrip('\r\n')
     if not line.strip():
         continue
-    cols = (line.split('\t') + [''] * 16)[:16]
+    cols = (line.split('\t') + [''] * 19)[:19]
     out = '\x1f'.join(c.strip() for c in cols) + '\n'
     sys.stdout.buffer.write(out.encode('utf-8'))
 PY
@@ -602,17 +703,22 @@ failed_eps=()
 
 for row in "${ROWS[@]}"; do
   IFS=$'\x1f' read -r ep target src1 src2 out subs subs_ref sync_args chapters_from \
-    subs2 subs2_title audio_order audio_titles cover_from font_dirs subs_title <<< "$row"
+    subs2 subs2_title audio_order audio_titles cover_from font_dirs subs_title \
+    subs_plan subs_overrides subs2_overrides <<< "$row"
   [[ -z ${ep:-} || $ep == ep || $ep == \#* ]] && continue
   ep=${ep#0}; ep=${ep#0}; [[ -z $ep ]] && ep=0
   if [[ -n $ONLY && -z ${WANT[$ep]:-} ]]; then continue; fi
   target=$(resolve "$target"); src1=$(resolve "${src1:-}"); src2=$(resolve "${src2:-}")
   out=$(resolve "${out:-}"); subs=$(resolve "${subs:-}"); subs2=$(resolve "${subs2:-}")
+  subs_plan=$(resolve "${subs_plan:-}")
+  subs_overrides=$(resolve_list "${subs_overrides:-}")
+  subs2_overrides=$(resolve_list "${subs2_overrides:-}")
   ran=$((ran + 1))
   set +e
   run_episode "$(printf '%03d' "$ep")" "$target" "$src1" "$src2" "$out" "$subs" \
     "${subs_ref:-}" "${sync_args:-}" "${chapters_from:-}" "${subs2:-}" "${subs2_title:-}" \
-    "${audio_order:-}" "${audio_titles:-}" "${cover_from:-}" "${font_dirs:-}" "${subs_title:-}"
+    "${audio_order:-}" "${audio_titles:-}" "${cover_from:-}" "${font_dirs:-}" "${subs_title:-}" \
+    "${subs_plan:-}" "${subs_overrides:-}" "${subs2_overrides:-}"
   rc=$?
   set -e
   case $rc in
