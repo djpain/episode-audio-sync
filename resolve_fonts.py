@@ -30,7 +30,11 @@ class FontError(Exception):
 
 
 def _split_families(text):
-    return {x.strip().casefold() for x in text.split(',') if x.strip()}
+    return {x.strip().casefold().lstrip('@') for x in text.split(',') if x.strip()}
+
+def _norm_family(name):
+    """Family name as libass matches it: no leading '@' (vertical-writing prefix)."""
+    return ' '.join(str(name).split()).lstrip('@').strip()
 
 
 def font_families(path):
@@ -45,17 +49,51 @@ def font_families(path):
     return fams
 
 
-def ass_families(path):
-    """Return the font families named by an ASS/SSA file, in first-use order."""
+def font_italic(path):
+    """True when the font file is an italic/oblique face (fc-scan slant)."""
+    r = subprocess.run(['fc-scan', '--format', '%{slant}\n', str(path)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return False
+    for line in r.stdout.splitlines():
+        try:
+            if int(line.strip()) != 0:
+                return True
+        except ValueError:
+            pass
+    return False
+
+
+def _ass_scan(path):
+    """Return (families, italic_families) named by an ASS/SSA file.
+
+    families are in first-use order; italic_families are the subset actually
+    used with an italic style or an active \\i tag.
+    """
     text = Path(path).read_text(encoding='utf-8-sig', errors='replace')
     section = ''
     fmt = None
     order = []
+    italic = []
+    styles = {}
 
-    def add(name):
-        name = ' '.join(str(name).split())
-        if name and name not in order:
+    def add(name, ital=False):
+        name = _norm_family(name)
+        if not name:
+            return
+        if name not in order:
             order.append(name)
+        if ital and name not in italic:
+            italic.append(name)
+
+    def inline_italic(text):
+        on = False
+        seen = False
+        for m in re.finditer(r'\\i(\d?)(?![A-Za-z])', text):
+            v = m.group(1)
+            on = True if v in ('', '1') else v != '0'
+            seen = seen or on
+        return seen
 
     for raw in text.splitlines():
         s = raw.strip()
@@ -70,11 +108,40 @@ def ass_families(path):
             elif s.lower().startswith('style:') and fmt:
                 vals = [x.strip() for x in s.split(':', 1)[1].split(',')]
                 d = dict(zip(fmt, vals))
-                add(d.get('Fontname', ''))
+                st = d.get('Fontname', '')
+                styles[d.get('Name', '').strip()] = (
+                    st, d.get('Italic', '0').strip() not in ('0', ''))
+                add(st)
         elif section == 'events' and s.startswith('Dialogue:'):
-            for m in re.finditer(r'\\fn([^\\}]*)', s):
+            parts = s.split(':', 1)[1].split(',', 9)
+            if len(parts) < 10:
+                continue
+            st_name = parts[3].strip()
+            st_font, st_ital = styles.get(st_name, ('', False))
+            text = parts[9]
+            for m in re.finditer(r'\\fn([^\\}]*)', text):
                 add(m.group(1))
-    return order
+            ital = st_ital or inline_italic(text)
+            if st_font:
+                add(st_font, ital)
+            for m in re.finditer(r'\\fn([^\\}]*)', text):
+                if m.group(1):
+                    add(m.group(1), ital)
+    return order, italic
+
+
+def ass_families(path):
+    """Return the font families named by an ASS/SSA file, in first-use order.
+
+    The leading '@' that marks a vertical-writing alias is dropped, as libass
+    does when it matches the family.
+    """
+    return _ass_scan(path)[0]
+
+
+def ass_italic_families(path):
+    """Return the families actually used italic by an ASS/SSA file."""
+    return _ass_scan(path)[1]
 
 
 def _safe_name(name):
@@ -114,9 +181,12 @@ def resolve(workdir, ass_files, font_dirs):
         for fam in ass_families(a):
             if fam.casefold() not in {x.casefold() for x in required}:
                 required.append(fam)
+    italic_required = []
+    for a in ass_files:
+        for fam in ass_italic_families(a):
+            if fam.casefold() not in {x.casefold() for x in italic_required}:
+                italic_required.append(fam)
     missing = [f for f in required if f.casefold() not in covered]
-    if not missing:
-        return rows
 
     scans = {}
 
@@ -152,6 +222,35 @@ def resolve(workdir, ass_files, font_dirs):
                 added.append(p)
     if unresolved:
         raise FontError('no font file for: ' + ', '.join(unresolved))
+
+    # Families used italic need an italic face attached: libass synthesizes
+    # one from the regular face, but a real italic face is attached when the
+    # font dirs have one.  Look through every font dir (a family's regular
+    # face can live in an earlier dir than its italic face).
+    covered_italic = set()
+    for name, _ in rows:
+        f = workdir / 'fonts' / name
+        if f.is_file() and font_italic(f):
+            covered_italic |= font_families(f)
+    for p in added:
+        if font_italic(p):
+            covered_italic |= font_families(p)
+    for fam in italic_required:
+        if fam.casefold() in covered_italic:
+            continue
+        for d in font_dirs:
+            hits = [p for p, fams in scan_dir(d)
+                    if fam.casefold() in fams and font_italic(p)]
+            if hits:
+                for p in hits:
+                    key = p.resolve()
+                    if key not in seen_paths:
+                        seen_paths.add(key)
+                        added.append(p)
+                break
+
+    if not added:
+        return rows
 
     added.sort(key=lambda p: p.name)
     dest = workdir / 'fonts'

@@ -131,5 +131,65 @@ class ResolveTest(unittest.TestCase):
                          [self.work / 'fonts' / 'old.ttf'])
 
 
+ASS_ITALIC = """[Script Info]
+Title: test
+
+[V4+ Styles]
+Format: Name, Fontname, Italic
+Style: Default,Arial,0
+Style: Song,Arial,-1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\i1}Hello
+Dialogue: 0,0:00:03.00,0:00:04.00,Song,,0,0,0,,World
+"""
+
+
+class ItalicFaceTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.work = self.root / 'work'
+        (self.work / 'fonts').mkdir(parents=True)
+        (self.work / 'fonts' / 'regular.ttf').write_bytes(b'reg')
+        (self.work / 'fonts.tsv').write_text(
+            'regular.ttf\tapplication/x-truetype-font\n')
+        self.dir1 = self.root / 'dir1'
+        self.dir1.mkdir()
+        self.dir2 = self.root / 'dir2'
+        self.dir2.mkdir()
+        (self.dir1 / 'arial-regular.ttf').write_bytes(b'r')
+        (self.dir2 / 'arial-italic.ttf').write_bytes(b'i')
+        self.ass = self.root / 'a.ass'
+        self.ass.write_text(ASS_ITALIC)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_italic_families_detected(self):
+        self.assertEqual(rf.ass_italic_families(self.ass), ['Arial'])
+        self.assertEqual(rf.ass_families(self.ass), ['Arial'])
+
+    def test_italic_face_copied_from_later_dir_only(self):
+        def fams(path):
+            return {
+                'regular.ttf': {'arial'},
+                'arial-regular.ttf': {'arial'},
+                'arial-italic.ttf': {'arial'},
+            }.get(Path(path).name, set())
+
+        def ital(path):
+            return Path(path).name == 'arial-italic.ttf'
+
+        with mock.patch.object(rf, 'font_families', side_effect=fams), \
+                mock.patch.object(rf, 'font_italic', side_effect=ital):
+            rows = rf.resolve(self.work, [self.ass],
+                              [str(self.dir1), str(self.dir2)])
+        self.assertEqual([n for n, _ in rows],
+                         ['regular.ttf', 'arial-italic.ttf'])
+        self.assertFalse((self.work / 'fonts' / 'arial-regular.ttf').exists())
+
+
 if __name__ == '__main__':
     unittest.main()

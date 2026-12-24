@@ -75,23 +75,48 @@ def main():
     lines = []
     if atts:
         fonts_dir.mkdir(parents=True, exist_ok=True)
+        # mkv containers: mkvextract reads attachments without scanning the
+        # whole file (ffmpeg -dump_attachment has to demux the entire stream).
+        mkv_atts = None
+        if Path(args.source).suffix.lower() == '.mkv':
+            r = subprocess.run(['mkvmerge', '-J', args.source], capture_output=True, text=True)
+            if r.returncode == 0:
+                try:
+                    mkv_atts = json.loads(r.stdout).get('attachments') or None
+                except ValueError:
+                    mkv_atts = None
         used = set()
+        # mkvextract needs the attachment id; look it up by file name, since
+        # ffprobe and mkvmerge do not promise the same attachment order.
+        mkv_by_name = {}
+        for a in (mkv_atts or []):
+            key = str(a.get('file_name') or '').strip().casefold()
+            if key:
+                mkv_by_name[key] = a
         for j, st in enumerate(atts):
             at = st.get('tags') or {}
-            name = safe_name(at.get('filename') or st.get('codec_name') or '',
-                             f'attachment_{j}.ttf')
+            raw_name = at.get('filename') or st.get('codec_name') or ''
+            name = safe_name(raw_name, f'attachment_{j}.ttf')
             if name in used:
                 stem, dot, suffix = name.rpartition('.')
                 name = f'{stem}_{j}{dot}{suffix}' if dot else f'{name}_{j}'
             used.add(name)
             fdst = fonts_dir / name
-            r = subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-y',
-                                f'-dump_attachment:t:{j}', str(fdst), '-i',
-                                args.source, '-f', 'null', '-'],
-                               capture_output=True, text=True)
+            ma = mkv_by_name.get(str(raw_name).strip().casefold())
+            if ma is not None:
+                aid = ma.get('id', j + 1)
+                r = subprocess.run(['mkvextract', args.source, 'attachments',
+                                    f'{aid}:{fdst}'], capture_output=True, text=True)
+                mime = str(ma.get('content_type') or '')
+            else:
+                r = subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-y',
+                                    f'-dump_attachment:t:{j}', str(fdst), '-i',
+                                    args.source, '-map', '0', '-c', 'copy', '-f', 'null', '-'],
+                                   capture_output=True, text=True)
+                mime = str(at.get('mimetype') or '')
             if r.returncode or not fdst.exists():
                 sys.exit(f'font attachment dump failed: {name}: {r.stderr.strip()}')
-            mime = str(at.get('mimetype') or FONT_MIME.get(fdst.suffix.lower(), ''))
+            mime = mime or FONT_MIME.get(fdst.suffix.lower(), '')
             if not mime:
                 mime = 'application/octet-stream'
             lines.append(f'{name}\t{mime}\n')
