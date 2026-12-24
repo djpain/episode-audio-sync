@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Generate sign (mactitle) timing overrides from the burned-in captions.
+
+Signs are burnt into the video picture, so the audio sync plan cannot place
+them: after retiming, a sign cue can be early or late by a second or two.
+This script detects sign windows in the picture and matches the mactitle cues
+to them, writing a JSON override file for ``retime_subs.py --overrides``.
+
+    ~/src/AutoSync/AutoSync/.venv/bin/python sign_overrides.py \\
+        VIDEO.mkv ASS --out local/ep001_signs_sub2_overrides.draft.json \\
+        --cache work/ep001/signs_detect.json
+
+VIDEO must be on the same timeline as the ASS (the muxed multi.mkv, or the
+target mkv; their start_time differs by ~33 ms).  The first run detects sign
+events and caches them in --cache; later tracks reuse the same cache.
+
+The ASS must be the post-plan, pre-override file (its `old_start` values are
+what retime_subs.apply_overrides matches on).  Detection needs numpy and
+scipy.ndimage (the AutoSync Python); cue parsing and matching are pure Python.
+"""
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+from retime_subs import ass_time, parse_clock
+
+STYLE = 'mactitle'
+BAND_FRAC = 0.60          # look for captions in the bottom 40% of the frame
+SAMPLE_FPS = 10           # detection sampling rate
+MIN_DUR = 0.6             # a caption pixel must live this long (seconds)
+MIN_PIX = 300             # cluster must be at least this big (low-res pixels)
+MAX_BB_HEIGHT = 0.32      # caption block height limit, fraction of frame height
+MAX_SHIFT = 4.0           # cue->event start shift limit (seconds)
+
+
+# ---------------------------------------------------------------- pure Python
+
+def parse_ass_cues(text, style=STYLE):
+    """Return mactitle cues from ASS text as dicts with start/end/raw/text."""
+    cues = []
+    section = ''
+    fields = None
+    for line in text.splitlines():
+        st = line.strip()
+        if st.startswith('['):
+            section = st.lower()
+            fields = None
+            continue
+        if section == '[events]' and st.lower().startswith('format:'):
+            fields = [x.strip().lower() for x in st.split(':', 1)[1].split(',')]
+            continue
+        if section == '[events]' and fields and st.lower().startswith('dialogue:'):
+            parts = line.split(':', 1)[1].split(',', len(fields) - 1)
+            if len(parts) != len(fields):
+                continue
+            d = dict(zip(fields, parts))
+            if d['style'].strip() != style:
+                continue
+            raw = d['text']
+            clean = re.sub(r'\{[^}]*\}', '', raw).replace('\\N', ' / ').strip()
+            # substring that is literally in raw (tags before the text stripped)
+            match_text = re.sub(r'^(?:\{[^}]*\})+', '', raw).strip() or raw.strip()
+            cues.append(dict(start=parse_clock(d['start']), end=parse_clock(d['end']),
+                             style=style, raw=raw, text=clean, match_text=match_text))
+    cues.sort(key=lambda c: c['start'])
+    return cues
+
+
+def merge_intervals(intervals, gap=0.0):
+    out = []
+    for a, b in sorted(intervals):
+        if out and a <= out[-1][1] + gap:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [tuple(x) for x in out]
+
+
+def cue_windows(cues, before=2.0, after=4.0):
+    """Merged detection windows around the cues."""
+    return merge_intervals([(max(0.0, c['start'] - before), c['end'] + after)
+                            for c in cues])
+
+
+def match_cues(cues, events, max_shift=MAX_SHIFT, skip_cue=2.5, skip_event=3.0,
+               w_start=1.0, w_end=0.35, w_dur=1.0, w_n=0.6):
+    """Order-preserving DP: map each cue to at most one event.
+
+    Cost = start shift + weaker end shift + duration mismatch, minus a
+    log-size reward for the caption cluster (noisy small clusters lose to
+    the main caption cluster).
+
+    Returns (matches, cost) where matches is {cue_index: event_index}.
+    """
+    import math
+    n, m = len(cues), len(events)
+    INF = 1e12
+    match_cost = [[None] * m for _ in range(n)]
+    for i, c in enumerate(cues):
+        cdur = c['end'] - c['start']
+        for j, e in enumerate(events):
+            ds = e['start'] - c['start']
+            de = e['end'] - c['end']
+            if abs(ds) <= max_shift and abs(de) <= max_shift:
+                ddur = abs((e['end'] - e['start']) - cdur)
+                cst = (w_start * abs(ds) + w_end * abs(de) + w_dur * ddur
+                       - w_n * math.log(max(1, e.get('n', 1))))
+                match_cost[i][j] = cst
+    dp = [[INF] * (m + 1) for _ in range(n + 1)]
+    how = [[None] * (m + 1) for _ in range(n + 1)]
+    dp[0][0] = 0.0
+    for i in range(n + 1):
+        for j in range(m + 1):
+            if i == 0 and j == 0:
+                continue
+            best, prev = INF, None
+            if i > 0 and dp[i - 1][j] + skip_cue < best:
+                best, prev = dp[i - 1][j] + skip_cue, ('skip_cue', i - 1, j)
+            if j > 0 and dp[i][j - 1] + skip_event < best:
+                best, prev = dp[i][j - 1] + skip_event, ('skip_event', i, j - 1)
+            if i > 0 and j > 0 and match_cost[i - 1][j - 1] is not None:
+                v = dp[i - 1][j - 1] + match_cost[i - 1][j - 1]
+                if v < best:
+                    best, prev = v, ('match', i - 1, j - 1)
+            dp[i][j] = best
+            how[i][j] = prev
+    matches = {}
+    i, j = n, m
+    while i > 0 or j > 0:
+        action, pi, pj = how[i][j]
+        if action == 'match':
+            matches[pi] = pj
+        i, j = pi, pj
+    return matches, dp[n][m]
+
+
+def cue_status(cues, events, matches, max_shift=MAX_SHIFT):
+    """Per-cue verdict: dict(cue, event, start, end, delta_start, delta_end,
+    status, reason).  status is 'accept' or 'review'."""
+    out = []
+    used = {}
+    for j in matches.values():
+        used[j] = used.get(j, 0) + 1
+    for i, c in enumerate(cues):
+        j = matches.get(i)
+        if j is None:
+            out.append(dict(cue=i, event=None, text=c['text'], cur_start=c['start'],
+                            cur_end=c['end'], start=None, end=None,
+                            delta_start=None, delta_end=None,
+                            status='review', reason='no caption event'))
+            continue
+        e = events[j]
+        shared = sum(1 for k, v in matches.items()
+                     if v == j and not (cues[k]['end'] <= c['start'] or cues[k]['start'] >= c['end']))
+        rec = dict(cue=i, event=j, text=c['text'], cur_start=c['start'],
+                   cur_end=c['end'], start=e['start'], end=e['end'],
+                   delta_start=e['start'] - c['start'],
+                   delta_end=e['end'] - c['end'], status='accept', reason='')
+        reasons = []
+        if shared > 1 or used[j] > 1:
+            reasons.append('shared event')
+        if abs(rec['delta_start']) > max_shift or abs(rec['delta_end']) > max_shift:
+            reasons.append('shift out of range')
+        if e.get('fade'):
+            reasons.append('fade')
+        if e.get('confidence', 1.0) < 0.5:
+            reasons.append('weak')
+        if reasons:
+            rec['status'] = 'review'
+            rec['reason'] = '; '.join(reasons)
+        out.append(rec)
+    return out
+
+
+def build_overrides(cues, verdicts, min_shift=0.05):
+    ov = []
+    for v in verdicts:
+        if v['status'] != 'accept' or v.get('start') is None:
+            continue
+        if max(abs(v['delta_start']), abs(v['delta_end'])) <= min_shift:
+            continue
+        c = cues[v['cue']]
+        ov.append(dict(style=c['style'], text=c['match_text'],
+                       old_start=round(c['start'], 2),
+                       start=round(v['start'], 2), end=round(v['end'], 2)))
+    return ov
+
+
+def fmt_time(t):
+    cs = int(round(t * 100))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f'{h}:{m:02d}:{s:02d}.{cs:02d}'
+
+
+# ----------------------------------------------------------------- detection
+
+def _decode(video, t0, t1, width=720, height=540, fps=SAMPLE_FPS):
+    """Decode [t0, t1] at low res, returning (frames, times) with real PTS."""
+    import subprocess
+    import tempfile
+    import numpy as np
+    W, H = width, height
+    vf = f'fps={fps},scale={W}:{H},format=gray,showinfo'
+    err = tempfile.NamedTemporaryFile('w+', suffix='.log', delete=False)
+    cmd = ['ffmpeg', '-v', 'info', '-copyts', '-ss', f'{t0:.3f}',
+           '-t', f'{t1 - t0:.3f}', '-i', video, '-vf', vf,
+           '-f', 'rawvideo', '-pix_fmt', 'gray', '-']
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err)
+    frames = []
+    n = W * H
+    while True:
+        b = p.stdout.read(n)
+        if len(b) < n:
+            break
+        frames.append(np.frombuffer(b, dtype=np.uint8).reshape(H, W))
+    p.wait()
+    err.seek(0)
+    txt = err.read()
+    times = [float(m.group(1)) for m in re.finditer(r'pts_time:([0-9.]+)', txt)]
+    if len(times) != len(frames):
+        # showinfo line count mismatch: fall back to a regular grid
+        times = times[:len(frames)] + [t0 + i / fps
+                                       for i in range(len(times), len(frames))]
+    if not frames:
+        return np.zeros((0, H, W), np.uint8), np.zeros(0)
+    return np.stack(frames), np.array(times)
+
+
+def mask_frames(frames, band_frac=BAND_FRAC):
+    """Per-frame text mask: white top-hat over a dark outline, bottom band."""
+    import numpy as np
+    from scipy import ndimage as ndi
+    T, H, W = frames.shape
+    out = np.zeros((T, H, W), bool)
+    y0 = int(round(H * band_frac))
+    for t, f in enumerate(frames):
+        th = ndi.white_tophat(f, size=9)
+        dark = ndi.binary_dilation(f <= 70, iterations=1)
+        out[t] = (th > 40) & dark
+        out[t, :y0, :] = False
+    return out
+
+
+def find_events(masks, times, fps=SAMPLE_FPS, min_dur=MIN_DUR,
+                min_pix=MIN_PIX, band_frac=BAND_FRAC):
+    """Cluster per-pixel caption lifetimes into sign events.
+
+    Returns list of dicts: start, end, n, y0, y1, x0, x1, fade, confidence.
+    """
+    import numpy as np
+    from scipy import ndimage as ndi
+    T, H, W = masks.shape
+    y0band = int(round(H * band_frac))
+    m = masks.copy()
+    m[:, :y0band, :] = False
+    if not m.any():
+        return []
+    # bridge short drop-outs along time (up to 2 samples)
+    mc = ndi.binary_closing(m, structure=np.ones((5, 1, 1), bool))
+
+    start = np.full((H, W), -1, np.int32)
+    births, deaths, pixels = [], [], []
+    for t in range(T):
+        cur = mc[t]
+        new = cur & (start < 0)
+        start[new] = t
+        ended = (~cur) & (start >= 0)
+        ey, ex = np.nonzero(ended)
+        if len(ey):
+            births.append(start[ey, ex])
+            deaths.append(np.full(len(ey), t - 1, np.int32))
+            pixels.append(ey * W + ex)
+            start[ey, ex] = -1
+    ey, ex = np.nonzero(start >= 0)
+    if len(ey):
+        births.append(start[ey, ex])
+        deaths.append(np.full(len(ey), T - 1, np.int32))
+        pixels.append(ey * W + ex)
+    if not births:
+        return []
+    births = np.concatenate(births)
+    deaths = np.concatenate(deaths)
+    pixels = np.concatenate(pixels)
+    keep = (deaths - births) / fps >= min_dur
+    births, deaths, pixels = births[keep], deaths[keep], pixels[keep]
+    if len(births) == 0:
+        return []
+
+    bb, dd = births // 2, deaths // 2
+    nb = T // 2 + 2
+    hist = np.zeros((nb, nb), np.int64)
+    np.add.at(hist, (bb, dd), 1)
+    peak_mask = hist >= ndi.maximum_filter(hist, size=3)
+    peaks = np.argwhere(peak_mask & (hist >= max(50, min_pix // 4)))
+    events = []
+    for b, dn in peaks:
+        sel = (np.abs(bb - b) <= 1) & (np.abs(dd - dn) <= 1)
+        pix = pixels[sel]
+        if len(pix) < min_pix:
+            continue
+        ys, xs = np.divmod(pix, W)
+        y_lo, y_hi = np.percentile(ys, [5, 95])
+        x_lo, x_hi = np.percentile(xs, [5, 95])
+        bh = y_hi - y_lo + 1
+        bw = x_hi - x_lo + 1
+        if bh > H * MAX_BB_HEIGHT or bw < W * 0.02 or bw < bh * 0.8:
+            continue
+        bi = int(np.percentile(births[sel], 10))
+        di = int(np.percentile(deaths[sel], 90))
+        # presence curve of this template across the window
+        prof = m[:, (pix // W), (pix % W)].mean(axis=1)
+        plateau = float(np.median(prof[bi:di + 1])) if di >= bi else float(prof.mean())
+        thr = plateau * 0.5
+        if prof[bi] < thr and bi > 0:
+            pass
+        # sharp edge = transition from <20% to >80% of plateau in <= 3 samples
+        def edge_width(idx, step):
+            a = idx
+            while 0 <= a < T and prof[a] > 0.2 * plateau:
+                a -= step
+                if (idx - a) > 10:
+                    break
+            b2 = idx
+            while 0 <= b2 < T and prof[b2] < 0.8 * plateau:
+                b2 += step
+                if abs(b2 - idx) > 10:
+                    break
+            return abs(b2 - a)
+        fade = (edge_width(bi, +1) > 3) or (edge_width(di, -1) > 3)
+        onset = (times[bi - 1] + times[bi]) / 2 if bi > 0 else times[0]
+        offset = (times[di] + times[min(di + 1, T - 1)]) / 2 if di < T - 1 else times[-1]
+        events.append(dict(start=round(float(onset), 3),
+                           end=round(float(offset), 3),
+                           n=int(len(pix)),
+                           y0=int(y_lo), y1=int(y_hi),
+                           x0=int(x_lo), x1=int(x_hi),
+                           fade=bool(fade),
+                           confidence=1.0 if not fade else 0.4))
+    # dedupe: keep the bigger cluster when two events nearly coincide
+    events.sort(key=lambda e: (e['start'], -e['n']))
+    out = []
+    for e in events:
+        if out and abs(e['start'] - out[-1]['start']) < 0.5 and \
+                abs(e['end'] - out[-1]['end']) < 0.5:
+            if e['n'] > out[-1]['n']:
+                out[-1] = e
+            continue
+        out.append(e)
+    # absorb a small cluster that sits inside a bigger one (same caption,
+    # e.g. the second-language line fragment nested in the main event)
+    out.sort(key=lambda e: -e['n'])
+    keep = []
+    for e in out:
+        if any(k['start'] <= e['start'] + 0.05 and e['end'] <= k['end'] + 0.05
+               and k['n'] >= 2 * e['n'] for k in keep):
+            continue
+        keep.append(e)
+    # any event that is contained in a kept bigger event is dropped as well
+    final = [e for e in keep
+             if not any(k is not e and k['start'] <= e['start'] + 0.05
+                        and e['end'] <= k['end'] + 0.05 and k['n'] > e['n']
+                        for k in keep)]
+    final.sort(key=lambda e: e['start'])
+    return final
+
+
+def detect_all(video, windows, cache_path=None, verbose=True):
+    """Detect events for every merged window; optional JSON cache."""
+    events = []
+    for k, (t0, t1) in enumerate(windows):
+        frames, times = _decode(video, t0, t1)
+        masks = mask_frames(frames)
+        evs = find_events(masks, times)
+        if verbose:
+            print(f'window {t0:.1f}-{t1:.1f}: {len(evs)} events', flush=True)
+        events.extend(evs)
+    events.sort(key=lambda e: e['start'])
+    if cache_path:
+        Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
+        json.dump(dict(windows=windows, events=events),
+                  open(cache_path, 'w'), indent=1)
+    return events
+
+
+# ---------------------------------------------------------------------- main
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('video', help='mkv on the subtitle timeline (multi.mkv)')
+    ap.add_argument('ass', help='post-plan, pre-override synced .ass')
+    ap.add_argument('--out', required=True, help='write overrides JSON here')
+    ap.add_argument('--cache', help='event cache JSON (shared by both tracks)')
+    ap.add_argument('--style', default=STYLE)
+    ap.add_argument('--report', help='write the per-cue verdict JSON here')
+    ap.add_argument('--apply-check', action='store_true',
+                    help='validate output with retime_subs.apply_overrides')
+    ap.add_argument('--min-shift', type=float, default=0.08,
+                    help='only write an override for cues moving more than this')
+    a = ap.parse_args()
+
+    text = Path(a.ass).read_text(encoding='utf-8-sig', errors='replace')
+    cues = parse_ass_cues(text, a.style)
+    if not cues:
+        sys.exit(f'no cues with style {a.style!r} in {a.ass}')
+    windows = cue_windows(cues)
+
+    events = None
+    if a.cache and Path(a.cache).exists():
+        data = json.load(open(a.cache))
+        cached = data.get('events', [])
+        cw = data.get('windows', [])
+        missing = [w for w in windows
+                   if not any(w[0] >= x[0] - 0.05 and w[1] <= x[1] + 0.05 for x in cw)]
+        if missing:
+            print(f'cache misses {len(missing)} window(s); detecting them')
+            events = cached + detect_all(a.video, merge_intervals(missing))
+            if a.cache:
+                json.dump(dict(windows=merge_intervals(cw + missing), events=events),
+                          open(a.cache, 'w'), indent=1)
+        else:
+            events = cached
+    else:
+        events = detect_all(a.video, windows, a.cache)
+
+    matches, total = match_cues(cues, events)
+    verdicts = cue_status(cues, events, matches)
+    ov = build_overrides(cues, verdicts, a.min_shift)
+
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.out).write_text(json.dumps(ov, ensure_ascii=False, indent=1) + '\n')
+    if a.report:
+        Path(a.report).write_text(json.dumps(verdicts, ensure_ascii=False, indent=1) + '\n')
+    if a.apply_check:
+        import retime_subs as rs
+        rs.apply_overrides(text, ov)
+
+    print(f'{len(cues)} {a.style} cues, {len(events)} events, '
+          f'{len(ov)} accepted overrides -> {a.out}')
+    for v in verdicts:
+        cur = f"{fmt_time(v['cur_start'])}-{fmt_time(v['cur_end'])}"
+        if v['start'] is None:
+            print(f"  review  #{v['cue']:2} {cur}  {v['text'][:40]}  [{v['reason']}]")
+        else:
+            print(f"  {v['status']:7} #{v['cue']:2} {cur} -> "
+                  f"{fmt_time(v['start'])}-{fmt_time(v['end'])} "
+                  f"({v['delta_start']:+.2f}s)  {v['text'][:40]}"
+                  + (f"  [{v['reason']}]" if v['reason'] else ''))
+
+
+if __name__ == '__main__':
+    main()
