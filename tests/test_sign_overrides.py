@@ -61,6 +61,13 @@ class ParseTest(unittest.TestCase):
         # two cues 30 s apart -> two windows
         self.assertEqual(len(w), 2)
 
+    def test_cue_windows_cover_early_signs(self):
+        # signs can appear >2 s before their subtitle cue (ep2 Example -3.7 s)
+        cues = [dict(start=22.22, end=24.18)]
+        w = so.cue_windows(cues)
+        self.assertLessEqual(w[0][0], 18.25)   # >= ~4 s before the cue
+        self.assertGreaterEqual(w[0][1], 28.17)
+
 
 class MatchTest(unittest.TestCase):
     def setUp(self):
