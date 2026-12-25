@@ -259,25 +259,49 @@ class LiftOverlapTest(unittest.TestCase):
                                  'target_end': 100.0, 'source_start': 0.0,
                                  'speed': 1.0}]})
     ASS = (
+        '[Script Info]\r\n'
+        'PlayResY: 1080\r\n'
+        '\r\n'
+        '[V4+ Styles]\r\n'
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, '
+        'BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, '
+        'BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\r\n'
+        'Style: def2,Arial,72,&H0000FFFF,&H00FFFF00,&H00000008,&H80000008,0,0,0,0,100,100,0,0,1,6.75,0,2,23,23,86,0\r\n'
+        'Style: mactitle,Georgia,108,&H0000FFFF,&H00FFFF00,&H00000008,&H80000008,-1,0,0,0,100,100,0,0,1,9,0,2,68,68,68,0\r\n'
+        'Style: smallfont,Arial,50,&H0000FFFF,&H00FFFF00,&H00000008,&H80000008,0,0,0,0,100,100,0,0,1,9,0,2,68,68,68,0\r\n'
+        '\r\n'
         '[Events]\r\n'
         'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n'
-        'Dialogue: 0,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,Name Card\r\n'
+        'Dialogue: 0,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,{\\pos(720,978.75)}Name Card\r\n'
         'Dialogue: 0,0:00:11.70,0:00:12.50,def2,,0,0,0,,Boundary line\r\n'
         'Dialogue: 0,0:00:11.85,0:00:12.50,def2,,0,0,0,,Short graze\r\n'
         'Dialogue: 0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\pos(320,400)}Placed line\r\n'
         'Dialogue: 0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\an8}Top line\r\n'
         'Dialogue: 0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\c&HFFFF80&}Tagged line\r\n'
+        'Dialogue: 0,0:00:20.00,0:00:22.00,mactitle,,0,0,0,,{\\pos(720,978.75)}Touch card\r\n'
+        'Dialogue: 0,0:00:22.00,0:00:23.00,def2,,0,0,0,,Touching line\r\n'
+        'Dialogue: 0,0:00:30.00,0:00:31.00,smallfont,,0,0,0,,{\\pos(720,1000)}Bottom credit\r\n'
+        'Dialogue: 0,0:00:30.50,0:00:31.50,def2,,0,0,0,,Over credit\r\n'
+        'Dialogue: 0,0:00:40.00,0:00:42.00,mactitle,,0,0,0,,{\\pos(720,100)}Top caption\r\n'
+        'Dialogue: 0,0:00:40.50,0:00:41.50,def2,,0,0,0,,Under top caption\r\n'
+        'Dialogue: 0,0:00:50.00,0:00:52.00,mactitle,,0,0,0,,{\\an8}Inline top card\r\n'
+        'Dialogue: 0,0:00:50.50,0:00:51.50,def2,,0,0,0,,Under inline top\r\n'
     )
 
-    def test_lifts_only_unpositioned_overlap_at_threshold(self):
+    def test_lifts_unpositioned_dialogue_on_any_bottom_overlap(self):
         out, lifted = rs.lift_dialogue_over_signs(self.ASS)
-        self.assertEqual([m['text'] for m in lifted], ['Boundary line', 'Tagged line'])
+        self.assertEqual([m['text'] for m in lifted],
+                         ['Boundary line', 'Short graze', 'Tagged line', 'Over credit'])
         self.assertIn('0,0:00:11.70,0:00:12.50,def2,,0,0,0,,{\\an8}Boundary line', out)
         self.assertIn('0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\an8}{\\c&HFFFF80&}Tagged line', out)
-        self.assertIn('0,0:00:11.85,0:00:12.50,def2,,0,0,0,,Short graze', out)
+        self.assertIn('0,0:00:11.85,0:00:12.50,def2,,0,0,0,,{\\an8}Short graze', out)
+        self.assertIn('0,0:00:30.50,0:00:31.50,def2,,0,0,0,,{\\an8}Over credit', out)
         self.assertIn('0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\pos(320,400)}Placed line', out)
         self.assertIn('0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\an8}Top line', out)
-        self.assertIn('0,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,Name Card', out)
+        self.assertIn('0,0:00:22.00,0:00:23.00,def2,,0,0,0,,Touching line', out)
+        self.assertIn('0,0:00:40.50,0:00:41.50,def2,,0,0,0,,Under top caption', out)
+        self.assertIn('0,0:00:50.50,0:00:51.50,def2,,0,0,0,,Under inline top', out)
+        self.assertIn('0,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,{\\pos(720,978.75)}Name Card', out)
 
     def test_no_mutation_when_nothing_to_lift(self):
         text = 'no signs here'
@@ -294,7 +318,7 @@ class LiftOverlapTest(unittest.TestCase):
     def test_convert_applies_lift_by_default(self):
         data, _, lifted = rs.convert(self.ASS.encode(), '.ass', self.m,
                                      return_lifted=True)
-        self.assertEqual(len(lifted), 2)
+        self.assertEqual(len(lifted), 4)
         self.assertIn(b'{\\an8}Boundary line', data)
 
 

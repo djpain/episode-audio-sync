@@ -21,9 +21,10 @@ from pathlib import Path
 
 EPS = 0.002
 DIALOGUE_STYLES = ('def2',)
-SIGN_STYLE = 'mactitle'
-TOP_OVERLAP_MIN = 0.3
 POSITION_TAG = re.compile(r'\\(?:an[1-9]|a[1-9]|pos\s*\(|move\s*\()')
+POS_TAG = re.compile(r'\\(?:pos|move)\(([^)]*)\)')
+AN_TAG = re.compile(r'\\an([1-9])')
+A_TAG = re.compile(r'\\a(\d+)')
 
 
 def parse_clock(s):
@@ -306,27 +307,55 @@ def apply_overrides(text, overrides):
     return ''.join(out)
 
 
-def lift_dialogue_over_signs(text, min_overlap=TOP_OVERLAP_MIN):
-    """Move unpositioned dialogue to the top when a sign overlaps it for >= min_overlap.
+def lift_dialogue_over_signs(text):
+    """Move unpositioned dialogue to the top when any bottom text overlaps it.
 
-    ASS/SSA only. Signs are cues with the ``mactitle`` style; dialogue is the
-    ``def2`` style. Cues that already use an explicit position/alignment tag
-    (``\\an``, legacy ``\\a``, ``\\pos`` or ``\\move``) are left untouched.
+    ASS/SSA only. Dialogue is the ``def2`` style. Bottom text is every other
+    cue that renders in the lower half of the frame: an explicit ``\\pos`` or
+    ``\\move`` y at or below half of PlayResY, an inline bottom alignment
+    (``\\an1-\\an3`` or legacy ``\\a1-\\a3``), or the style Alignment 1-3.
+    Dialogue cues that already use a position/alignment tag (``\\an``, legacy
+    ``\\a``, ``\\pos`` or ``\\move``) keep their placement. Any positive
+    overlap (not just touching endpoints) lifts the whole cue.
     """
     lines = text.splitlines(keepends=True)
     section = ''
     fields = None
+    style_fields = None
+    styles = {}
+    res_y = 288.0
     cues = []
     for li, line in enumerate(lines):
         st = line.strip()
+        low = st.lower()
         if st.startswith('['):
             section = st.lower()
             fields = None
-        if section == '[events]' and st.lower().startswith('format:'):
+            style_fields = None
+            continue
+        if section == '[script info]' and low.startswith('playresy:'):
+            try:
+                res_y = float(st.split(':', 1)[1].strip())
+            except ValueError:
+                pass
+            continue
+        if section in ('[v4+ styles]', '[v4 styles]'):
+            if low.startswith('format:'):
+                style_fields = [x.strip().lower() for x in st.split(':', 1)[1].split(',')]
+            elif low.startswith('style:') and style_fields:
+                parts = st.split(':', 1)[1].split(',')
+                if len(parts) >= len(style_fields):
+                    d = dict(zip(style_fields, [p.strip() for p in parts]))
+                    try:
+                        styles[d.get('name', '').lower()] = int(d.get('alignment', 2))
+                    except ValueError:
+                        pass
+            continue
+        if section == '[events]' and low.startswith('format:'):
             fields = [x.strip().lower() for x in st.split(':', 1)[1].split(',')]
         if (section == '[events]' and fields and 'start' in fields and 'end' in fields
                 and 'style' in fields and 'text' in fields
-                and st.lower().startswith('dialogue:')):
+                and low.startswith('dialogue:')):
             key, payload = line.split(':', 1)
             parts = payload.split(',', len(fields) - 1)
             if len(parts) != len(fields):
@@ -339,25 +368,58 @@ def lift_dialogue_over_signs(text, min_overlap=TOP_OVERLAP_MIN):
             cues.append(dict(li=li, key=key, parts=parts, si=si, ei=ei,
                              style=parts[fields.index('style')].strip().lower(),
                              start=s, end=e, text=parts[fields.index('text')]))
-    signs = [(c['start'], c['end']) for c in cues if c['style'] == SIGN_STYLE]
+
+    def is_bottom(c):
+        m = POS_TAG.search(c['text'])
+        if m:
+            ys = []
+            for tok in m.group(1).split(','):
+                try:
+                    ys.append(float(tok))
+                except ValueError:
+                    pass
+            ys = ys[1::2]
+            if ys:
+                return any(y >= res_y / 2.0 for y in ys)
+        m = AN_TAG.search(c['text'])
+        if m:
+            return int(m.group(1)) in (1, 2, 3)
+        m = A_TAG.search(c['text'])
+        if m:
+            return int(m.group(1)) in (1, 2, 3)
+        return styles.get(c['style'], 2) in (1, 2, 3)
+
+    def plain(t):
+        return re.sub(r'\{[^}]*\}', '', t).replace('\\N', ' ').strip()
+
+    bottom = [c for c in cues if c['style'] not in DIALOGUE_STYLES and is_bottom(c)]
+    top = [c for c in cues if c['style'] not in DIALOGUE_STYLES and not is_bottom(c)]
     lifted = []
-    if signs:
+    if bottom and fields:
         ti = fields.index('text')
         for ci, c in enumerate(cues, 1):
             if c['style'] not in DIALOGUE_STYLES or POSITION_TAG.search(c['text']):
                 continue
             best = 0.0
-            for a, b in signs:
-                ov = min(c['end'], b) - max(c['start'], a)
+            hit = None
+            for t in bottom:
+                ov = min(c['end'], t['end']) - max(c['start'], t['start'])
                 if ov > best:
                     best = ov
-            if best + 1e-9 < min_overlap:
+                    hit = t
+            if best <= 1e-9:
                 continue
+            top_hit = None
+            for t in top:
+                ov = min(c['end'], t['end']) - max(c['start'], t['start'])
+                if ov > 0 and (top_hit is None or ov > top_hit[0]):
+                    top_hit = (ov, t)
             c['parts'][ti] = '{\\an8}' + c['parts'][ti]
             c['lifted'] = True
             lifted.append(dict(
-                cue=ci, start=c['start'], end=c['end'], overlap=best,
-                text=re.sub(r'\{[^}]*\}', '', c['text']).replace('\\N', ' ').strip()))
+                cue=ci, start=c['start'], end=c['end'], overlap=best, text=plain(c['text']),
+                trigger_style=hit['style'], trigger_text=plain(hit['text']),
+                top_collision=(plain(top_hit[1]['text']) if top_hit else '')))
     if not lifted:
         return text, []
     replaced = {c['li']: c['key'] + ':' + ','.join(c['parts'])
@@ -457,10 +519,13 @@ def main():
     dropped = sum(1 for r in report if r['action'].startswith('dropped'))
     clipped = len(report) - dropped
     print(f'{src.name}: {total} cues kept, {dropped} dropped, {clipped} clipped/clamped')
-    print(f'moved {len(lifted)} cues to top (sign overlap >= {TOP_OVERLAP_MIN:.1f}s)')
+    print(f'moved {len(lifted)} cues to top (any overlap with bottom text)')
     for m in lifted:
         print(f"  cue {m['cue']} {m['start']:.2f}-{m['end']:.2f}s "
-              f"overlap {m['overlap']:.2f}s: {m['text'][:80]}")
+              f"overlap {m['overlap']:.2f}s [{m.get('trigger_style', '')}] "
+              f"{m.get('trigger_text', '')[:48]}: {m['text'][:80]}")
+        if m.get('top_collision'):
+            print(f"    also overlaps top text: {m['top_collision'][:80]}")
     for r in report:
         print(f"  cue {r['cue']} source {r['source_start']:.3f}-{r['source_end']:.3f}s: "
               f"{r['action']}")

@@ -207,12 +207,13 @@ these ways:
 Supported input formats are `.srt`, `.ass` and `.ssa`. The `subs` stage keeps
 the format. For `.ass` and `.ssa`, it changes the Start and End fields of
 `Dialogue:` lines. After overrides are applied it also prepends `{\an8}` to an
-unpositioned `def2` dialogue cue when it overlaps a `mactitle` sign for at
-least 0.3 s, so dialogue moves to the top while the sign is on screen. Cues
-that already use `\an`, legacy `\a`, `\pos(` or `\move(` keep their placement;
-sign cues themselves are never changed. The 0.3 s floor ignores brief edge
-grazes that would only flicker to the top for a few frames. All other lines
-stay byte-for-byte the same.
+unpositioned `def2` dialogue cue when it overlaps any bottom text: any other
+cue drawn in the lower half of the frame (`\pos`/`\move` y at or below half
+of `PlayResY`, an inline `\an1`-`\an3`/`\a1`-`\a3`, or a bottom-aligned
+style). Any positive overlap counts. Cues that already use `\an`, legacy
+`\a`, `\pos(` or `\move(` keep their placement; sign cues themselves are
+never changed. The log flags a lifted cue that also overlaps top-positioned
+text. All other lines stay byte-for-byte the same.
 
 The mux copies the source subtitle stream's own title and language tags when
 it has them. Otherwise it uses the subtitle file name and `eng`. The first
