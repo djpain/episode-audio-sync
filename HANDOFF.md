@@ -204,7 +204,15 @@ User preferences (seen so far, applies to every episode):
   one of them twice) and one `nowrap` override (Sample Name, 7:00, wrapped
   off the bottom); approved by the user. ep5 (2026-12-25) is rebuilt on the
   new lift rule + the jitter-gap clip fix; its burn-in audit found no glyph
-  collisions (18 tight-but-clear hits, 0 clipped). ep2–4 still use the old
-  lift rule and have had no burn-in audit; the sub2 track audit found one
-  pending clip in ep2 (Sample Name, 17:06, `nowrap` not applied yet).
+  collisions (18 tight-but-clear hits, 0 clipped); approved by the user.
+  ep2–4 (2026-12-25) are rebuilt on the new lift rule, the declared-cut fix
+  and the per-track burn-in audit: ep2 gained `pos [720,1072]` for Sample
+  City and the sub2 `nowrap` on Sample Name; ep3/ep4 needed no override
+  change. All three verified (t5/t6 cue-equal, streamhash identical to
+  `.prev3`, 11 attachments, 1 chapter, t5 sub1 (Revised) default).
+  `retime_subs.Mapper` now honours plan-declared source cuts
+  (`source_cuts`, or a `review` entry with `splice` + "skip" reason) at any
+  gap size (commit `61525aa`, 126 tests); ep1/ep5 re-dry outputs are
+  byte-identical to the shipped files. ep1/ep5 backups + review dirs were
+  removed 2026-12-25 at the user's request.
   Per-episode state: `DATA/PROJECT_RULES.md`.
