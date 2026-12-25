@@ -26,6 +26,7 @@ POS_TAG = re.compile(r'\\(?:pos|move)\(([^)]*)\)')
 AN_TAG = re.compile(r'\\an([1-9])')
 A_TAG = re.compile(r'\\a(\d+)')
 STRIP_POS_TAG = re.compile(r'\\(?:pos\s*\([^)]*\)|move\s*\([^)]*\)|an[1-9]|a(?=\d)\d+)')
+STRIP_POS_MOVE_TAG = re.compile(r'\\(?:pos\s*\([^)]*\)|move\s*\([^)]*\))')
 
 
 def parse_clock(s):
@@ -279,13 +280,23 @@ def strip_position_tags(text):
 
 
 def set_position(text, pos):
-    """Force a cue's text anchor to pos ('x,y' or [x, y]), keeping other overrides."""
+    """Force a cue's text anchor to pos ('x,y' or [x, y]), keeping other overrides.
+
+    Only an existing ``\\pos``/``\\move`` is replaced; alignment tags (``\\an``,
+    legacy ``\\a``) are kept so the meaning of y (top / middle / bottom edge of
+    the text) is unchanged.
+    """
     if isinstance(pos, str):
         x, y = [float(v) for v in pos.split(',')]
     else:
         x, y = float(pos[0]), float(pos[1])
     order = '\\pos(%g,%g)' % (x, y)
-    return '{' + order + '}' + strip_position_tags(text)
+
+    def repl(m):
+        inner = STRIP_POS_MOVE_TAG.sub('', m.group(1))
+        return '{' + inner + '}' if inner.strip() else ''
+
+    return '{' + order + '}' + re.sub(r'\{([^}]*)\}', repl, text)
 
 
 def apply_overrides(text, overrides):

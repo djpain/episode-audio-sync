@@ -194,9 +194,8 @@ class OverridesTest(unittest.TestCase):
                 '{\\a6\\fscx62.75\\pos(720,978.75)\\c&HFFFFFF&}Name Card\n')
         ov = [{'style': 'mactitle', 'text': 'Name Card', 'old_start': 1.0, 'pos': [720, 1060]}]
         out = rs.apply_overrides(text, ov)
-        self.assertIn('{\\pos(720,1060)}{\\fscx62.75\\c&HFFFFFF&}Name Card', out)
+        self.assertIn('{\\pos(720,1060)}{\\a6\\fscx62.75\\c&HFFFFFF&}Name Card', out)
         self.assertNotIn('978.75', out)
-        self.assertNotIn('\\a6', out)
 
     def test_override_pos_inserted_when_missing_and_accepts_string(self):
         text = ('[Events]\n'

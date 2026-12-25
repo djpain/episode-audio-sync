@@ -395,13 +395,15 @@ and optional `start` / `end` / `pos`:
  "pos": [720, 1060]}
 ```
 
-Every entry must match exactly one cue, or the run fails. Only the ASS timings
-change; text, styles, BOM and line endings stay the same. `old_start` is in
-the post-plan timeline, so an overrides file belongs to its plan. `pos`
-(`[x,y]` or `"x,y"`) forces the cue's anchor: existing `\pos`/`\move`/`\an`/
-legacy `\a` tags are stripped (other overrides kept) and `{\pos(x,y)}` is
-prepended. It is used to keep a sign off text burned into the picture, which
-has no ASS cue and cannot be detected from the subtitle file alone.
+Every entry must match exactly one cue, or the run fails. Timing overrides
+change only the Start/End fields; `pos` changes the cue's placement tags.
+Text, styles, BOM and line endings stay the same. `old_start` is in the
+post-plan timeline, so an overrides file belongs to its plan. `pos` (`[x,y]`
+or `"x,y"`) forces the cue's anchor: an existing `\pos`/`\move` is removed
+(other overrides, including `\an`/legacy `\a` alignment, are kept) and
+`{\pos(x,y)}` is prepended. It is used to keep a sign off text burned into
+the picture, which has no ASS cue and cannot be detected from the subtitle
+file alone.
 
 ### Song lyric overrides (song_overrides.py)
 
