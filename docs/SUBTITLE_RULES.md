@@ -114,7 +114,9 @@ small — a real cut under 0.2 s was found in ep4/5 plans that way.
 
 ## Dialogue lift (`retime_subs.lift_dialogue_over_signs`)
 
-Runs automatically after overrides on ASS/SSA files.
+Runs automatically after overrides on ASS/SSA files. Pass `--no-lift` (or set
+the manifest column `subs_lift` to `0`) to skip it per episode - used when the
+group wants hardcoded title text covered instead (current ep1 policy).
 
 - Dialogue = the `def2` style. Everything else is "bottom text" only when it
   renders in the lower half: `\pos`/`\move` y at or below half of `PlayResY`,

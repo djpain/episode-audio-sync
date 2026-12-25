@@ -199,20 +199,25 @@ User preferences (seen so far, applies to every episode):
   `local/make_ed_overrides.py` (the ep003-specific script used for the fixes).
 - `local/`, `work/` and `.venv-whisper/` are gitignored: another AI must look
   at the files on disk, not the repository, for real names and paths.
-- ep1 (2026-12-25) is on the new lift rule plus six `pos` overrides for signs
-  that covered burned-in picture text (six cards,
-  one of them twice) and one `nowrap` override (Sample Name, 7:00, wrapped
-  off the bottom); approved by the user. ep5 (2026-12-25) is rebuilt on the
-  new lift rule + the jitter-gap clip fix; its burn-in audit found no glyph
-  collisions (18 tight-but-clear hits, 0 clipped); approved by the user.
-  ep2–4 (2026-12-25) are rebuilt on the new lift rule, the declared-cut fix
-  and the per-track burn-in audit: ep2 gained `pos [720,1072]` for Sample
-  City and the sub2 `nowrap` on Sample Name; ep3/ep4 needed no override
-  change. All three verified (t5/t6 cue-equal, streamhash identical to
-  `.prev3`, 11 attachments, 1 chapter, t5 sub1 (Revised) default).
+- ep1 (2026-12-25, OPT 3): after reviewer feedback the group wants
+  hardcoded title text covered, so ep1 runs with the lift OFF
+  (`subs_lift=0` in `local/ep001.tsv` -> `retime_subs.py --no-lift`) and the
+  six sign `pos` overrides removed: yellow dialogue stays at source
+  placement, white title cards sit back over the burned captions. Timing
+  overrides and the Sample Name `nowrap` (7:00) kept. Remuxed and
+  verified (t5/t6 cue-equal, streamhash identical to `.prev`, 0 clipped).
+  Backups: `.prev`, `.synced.old01.ass`, override `*.bak-pos`, tsv `.bak19`.
+  Previews: `DATA/style_preview/ep1/`.
+  ep5 (2026-12-25) is on the new lift rule + jitter-gap clip fix (18
+  tight-but-clear hits, 0 clipped); approved by the user. ep2–4 (2026-12-25)
+  are on the new lift rule, the declared-cut fix and the per-track burn-in
+  audit: ep2 gained `pos [720,1072]` for Sample City and the sub2 `nowrap`
+  on Sample Name; ep3/ep4 needed no override change. All three verified
+  (t5/t6 cue-equal, streamhash identical to `.prev3`, 11 attachments, 1
+  chapter, t5 sub1 (Revised) default).
   `retime_subs.Mapper` now honours plan-declared source cuts
   (`source_cuts`, or a `review` entry with `splice` + "skip" reason) at any
-  gap size (commit `61525aa`, 126 tests); ep1/ep5 re-dry outputs are
-  byte-identical to the shipped files. ep1/ep5 backups + review dirs were
-  removed 2026-12-25 at the user's request.
-  Per-episode state: `DATA/PROJECT_RULES.md`.
+  gap size (commit `61525aa`); `retime_subs.py --no-lift` / manifest
+  `subs_lift=0` per-episode lift switch (commit `c030198`, 127 tests).
+  ep1/ep5 old backups + review dirs were removed 2026-12-25 at the user's
+  request. Per-episode state: `DATA/PROJECT_RULES.md`.

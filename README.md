@@ -124,9 +124,10 @@ episode. The columns are:
 | `subs_plan` | Optional plan JSON used to retime `subs` and `subs2` from their source timeline. When empty, `subs` uses the copy or `subs_ref` plan as before and `subs2` is copied. |
 | `subs_overrides` | Optional colon list of `retime_subs.py --overrides` JSON files for `subs`. Needs `subs_plan` unless `subs_ref` is not `target`. |
 | `subs2_overrides` | Optional colon list of `retime_subs.py --overrides` JSON files for `subs2`. Needs `subs_plan`; with `subs2_overrides` set, `subs2` is retimed instead of copied. |
+| `subs_lift` | Optional `0` to skip the bottom-text dialogue lift for this episode (`retime_subs.py --no-lift`). Empty or `1` keeps the lift. |
 
-The last ten columns are optional. An old manifest with nine columns still
-works. Relative paths are relative to the manifest folder. The script uses
+The trailing columns are optional (a 20th `subs_lift` column exists too). An
+old manifest with nine columns still works. Relative paths are relative to the manifest folder. The script uses
 Python to parse the manifest, so empty columns stay empty.
 
 Example (`episodes.tsv.example`):
@@ -217,7 +218,8 @@ these ways:
 Supported input formats are `.srt`, `.ass` and `.ssa`. The `subs` stage keeps
 the format. For `.ass` and `.ssa`, it changes the Start and End fields of
 `Dialogue:` lines. After overrides are applied it also prepends `{\an8}` to a
-`def2` dialogue cue when it overlaps any bottom text: any other cue drawn in
+`def2` dialogue cue when it overlaps any bottom text (skip this with
+`subs_lift=0` / `--no-lift`): any other cue drawn in
 the lower half of the frame (`\pos`/`\move` y at or below half of
 `PlayResY`, an inline `\an1`-`\an3`/`\a1`-`\a3`, or a bottom-aligned
 style). Any positive overlap counts. Dialogue that is already positioned in
@@ -248,6 +250,8 @@ files and apply override files itself:
 - `subs_overrides` and `subs2_overrides` are colon lists of override JSON files
   (the `--overrides` format from `retime_subs.py`). One list entry per file;
   repeat `--overrides` in order.
+- `subs_lift` = `0` passes `--no-lift` to both retime calls: dialogue keeps
+  its source placement (no `{\an8}` prepended, positional tags kept).
 - With `subs_overrides` set and `subs_plan` empty, `subs` uses the existing
   `subs_ref` plan (`fix_<label>/plan.json`). That needs `subs_ref` to be a
   source, not `target`; `subs2_overrides` always needs `subs_plan`.
@@ -548,11 +552,11 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-126 unit tests pass (2026-12-25):
+127 unit tests pass (2026-12-25):
 
-- 35 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
+- 36 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
   joins, cuts, dropped cues, clamping, tiny plan-gap jitter vs real cut vs
-  declared cut, SRT
+  declared cut, `--no-lift`, SRT
   numbering/renumbering, ASS preservation, `Video File:` header rewrite,
   overrides (timing, `pos`, `nowrap`, BOM/CRLF, repeatable CLI), bottom-text
   top lift (any overlap, positioned lower-half dialogue repositioned, top-half
