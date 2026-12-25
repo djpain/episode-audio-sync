@@ -320,7 +320,7 @@ def apply_overrides(text, overrides):
 
     Each override is a dict with 'style', 'text' (substring of the cue text),
     'old_start' (seconds, in the post-plan timeline) and optional 'start' /
-    'end' (seconds), 'pos' (x,y) and 'nowrap' (true adds \q2).  Every override
+    'end' (seconds), 'pos' (x,y) and 'nowrap' (true adds \\q2).  Every override
     must match exactly one Dialogue cue; otherwise ValueError is raised so
     nothing partial is written.
     """
