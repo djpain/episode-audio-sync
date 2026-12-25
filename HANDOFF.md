@@ -201,6 +201,9 @@ User preferences (seen so far, applies to every episode):
   at the files on disk, not the repository, for real names and paths.
 - ep1 (2026-12-25) is on the new lift rule plus six `pos` overrides for signs
   that covered burned-in picture text (six cards,
-  one of them twice); awaiting user review of `DATA/sign_pos_review/ep1/`.
-  ep2–ep5 still use the old lift rule and have had no burn-in audit.
+  one of them twice) and one `nowrap` override (Sample Name, 7:00, wrapped
+  off the bottom); awaiting user review of
+  `DATA/sign_pos_review/ep1/`. ep2–ep5 still use the old
+  lift rule and have had no burn-in audit; the sub2 track audit found one
+  pending clip in ep2 (Sample Name, 17:06, `nowrap` not applied yet).
   Per-episode state: `DATA/PROJECT_RULES.md`.

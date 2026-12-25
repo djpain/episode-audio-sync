@@ -144,7 +144,10 @@ by eye across the whole cue interval, including clipping.
 1. Run the audit and collect the cues with `coll > 0` and those with
    `clipped=yes` (`--crops DIR` writes plain|subtitled bottom-band strips;
    they are included in the crop set). Fix clipping first (see "Fitting
-   inside the frame").
+   inside the frame"). Run it once per subtitle track: each ASS has its own
+   text and wrapping, so a clean result on one track says nothing about the
+   other (a two-track episode had a clipped cue only on the track with the
+   longer sign text).
 2. **Vision-confirm every hit.** Only hidden caption text is a real collision.
 3. Use `--try-y y1,y2,...` (`--cue`/`--at` must select exactly one cue; `--x`
    defaults to PlayResX / 2) to find a y with collision 0. Prefer below the

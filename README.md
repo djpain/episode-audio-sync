@@ -252,6 +252,25 @@ files and apply override files itself:
   or removing an override is not detected by the timestamp check; in that
   case remove the markers by hand.
 
+### Sign timing detector (sign_overrides.py)
+
+`sign_overrides.py` finds when a burned-in sign is actually on screen and
+writes timing overrides for its `mactitle` cue (run with the AutoSync Python):
+
+```
+~/src/AutoSync/AutoSync/.venv/bin/python sign_overrides.py VIDEO ASS \
+    --out DRAFT.json [--cache CACHE.json] [--report REPORT.json] [--apply-check]
+```
+
+`ASS` is the post-plan, pre-override synced subtitle. The detector compares
+each cue's window against bright picture activity in the video and emits
+`accept` or `review` verdicts; only clean `accept` rows are written, and
+every other row is checked by eye with `contact_sheet.py` or a 0.1 s edge
+sheet. Shifts below `--min-shift` (default 0.08 s) are left at base times.
+Never point `--out` at an existing draft: a rerun overwrites vision-edited
+values — write a new draft and diff. See `docs/SUBTITLE_RULES.md` for the
+full procedure.
+
 ### Burned-in picture text (sign_collisions.py)
 
 Text burned into the picture has no ASS cue, so neither the lift rule nor the
@@ -275,8 +294,10 @@ hits and dim or coloured text can be missed. The audit also reports
 `clipped=yes` when any subtitle band touches the frame edge (row 0 or the
 last row) at any sample — a sign that is cut off or wraps off the bottom;
 fix it with a `nowrap` or `pos` override. Confirm every hit by eye and check
-the whole cue interval and clipping, not just the count. See
-`docs/SUBTITLE_RULES.md` for the procedure and the override format.
+the whole cue interval and clipping, not just the count. Run the audit once
+per subtitle track: each ASS has its own text and wrapping, so a clean result
+on one track says nothing about the other. See `docs/SUBTITLE_RULES.md` for
+the procedure and the override format.
 
 ### Contact sheets for timing review (contact_sheet.py)
 
@@ -420,10 +441,11 @@ for song lyrics (see `song_overrides.py`). The script prints the before/after
 residuals and per-chapter medians.
 
 The plan is a proposal, not a guarantee. Signs, title cards and captions are
-picture-timed and are not fitted; check them with `visual_check.py` or a pixel
-scan. `--overrides-out` writes a draft list of cues that are still off by
-0.35 s or more. Keep only the entries you have checked in the real overrides
-file.
+picture-timed and are not fitted; time them with `sign_overrides.py`, check
+edges with `contact_sheet.py`, and check for overlap with burned-in picture
+text or frame-edge clipping with `sign_collisions.py`. `--overrides-out`
+writes a draft list of cues that are still off by 0.35 s or more. Keep only
+the entries you have checked in the real overrides file.
 
 ### Manual timing overrides (--overrides)
 
@@ -520,31 +542,43 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 
 119 unit tests pass (2026-12-25):
 
-- 21 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
-  joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation,
-  bottom-text top lift (any overlap, positioned lower-half dialogue
-  repositioned, top-half untouched, SRT skip), overrides incl. `pos` and
-  `nowrap` handling, repeated CLI overrides, CLI round trip and unsupported
-  format, plus small and large source overlaps.
+- 28 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
+  joins, cuts, dropped cues, clamping, SRT numbering/renumbering, ASS
+  preservation, `Video File:` header rewrite, overrides (timing, `pos`,
+  `nowrap`, BOM/CRLF, repeatable CLI), bottom-text top lift (any overlap,
+  positioned lower-half dialogue repositioned, top-half untouched, SRT skip)
+  and small/large source overlaps.
 - 3 tests for `refine_plan.py`: constant lag, speed drift and step split.
 - 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
   clamping at both ends, snapping in removed material, chapter ends and
   ffmetadata output.
-- 6 tests for `resolve_fonts.py`: ASS style and `\fn` families in order,
+- 8 tests for `resolve_fonts.py`: ASS style and `\fn` families in order,
   plain text subtitles, folder order, copying every face of a family, the
-  unresolved family error and the unchanged list when no font is missing.
-- 11 more tests: `fit_subs.py` Whisper onset filtering and baseline shift,
-  `song_overrides.py` lag fit / pairing, `verify_subs.py` cache reuse, and
-  repeated `retime_subs.py --overrides`.
+  unresolved family error, the unchanged list when no font is missing, and
+  italic-face detection/copying.
 - 4 tests for `bit_depth.py`: 16-bit vs 24-bit detection (including a 24-bit
   container whose samples are only 16-bit aligned), a lossy AAC source that
   stays 16 despite a full-precision extract, a 24-bit target forcing 24-bit,
   and an undecodable file failing.
+- 19 tests for `sign_overrides.py`: cue parsing, cue windows and merge
+  intervals, event matching/skip, fade/shared flags, min-shift skipping,
+  apply-check round trip and mask edge cases.
 - 17 tests for `sign_collisions.py`: row banding, sample times, collision
   stats (lower half only), edge-clipping flags, cue picking/ambiguity,
   position rewrite incl. CRLF line endings, and PlayResX parsing.
 - 5 tests for `contact_sheet.py`: window time stepping, edge-review time
   pairs, and argument validation.
+- 7 tests for the `subs` stage (`test_pipeline_subs.py`): legacy 16-column
+  copy, plan+overrides retime on both tracks, overrides without a plan,
+  missing plan/override failure and no partial output, and marker
+  invalidation when an input file changes.
+- 7 tests for `fit_subs.py`: cue parsing, robust linear fit, plan/mapper
+  agreement, chapter-shift detection, Whisper onset filtering, baseline shift
+  and `--chapters` range parsing.
+- 6 tests for `song_overrides.py`: lag fit and minimum points, time mapping,
+  override pairing and count/text mismatch errors.
+- 6 tests for `verify_subs.py`: cue filtering, utterance onsets (gaps, pauses,
+  segment starts), match/summary, uncovered speech and cache reuse.
 
 `tests/make_smoke_slice.sh` builds short slices from three files for a smoke
 test. On the test slice, all stages passed. The output had 6 streams: 1 video
