@@ -157,3 +157,61 @@ class PlayResTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+@unittest.skipIf(np is None, 'numpy not installed')
+class DialogueOverlapTest(unittest.TestCase):
+    def setUp(self):
+        import sign_collisions as sc
+        self.sc = sc
+
+    def test_dilate_mask_grows_square(self):
+        m = np.zeros((9, 9), dtype=bool)
+        m[4, 4] = True
+        self.assertEqual(int(self.sc.dilate_mask(m, 2).sum()), 25)
+        self.assertEqual(int(self.sc.dilate_mask(m, 0).sum()), 1)
+
+    def test_overlap_pixels_counts_intersection_after_dilation(self):
+        a = np.zeros((20, 20), dtype=bool)
+        b = np.zeros((20, 20), dtype=bool)
+        a[5, 5] = True
+        b[5, 11] = True
+        self.assertEqual(self.sc.overlap_pixels(a, b, 2), 0)
+        self.assertGreater(self.sc.overlap_pixels(a, b, 4), 0)
+        self.assertEqual(self.sc.overlap_pixels(a, a, 2), 25)
+
+    def test_sub_mask_marks_changed_pixels(self):
+        plain = np.zeros((10, 10, 3), dtype=np.uint8)
+        sub = plain.copy()
+        sub[2:4, 1:4] = 255
+        m = self.sc.sub_mask(plain, sub)
+        self.assertEqual(int(m.sum()), 6)
+
+    def test_dialogue_overlap_pairs_only_mac_other_and_positive_time(self):
+        cues = [
+            dict(style='def2', start=10.0, end=12.0, text='A'),
+            dict(style='mactitle', start=11.0, end=13.0, text='Card'),
+            dict(style='def2', start=20.0, end=21.0, text='B'),
+            dict(style='mactitle', start=21.0, end=22.0, text='Touch'),
+            dict(style='smallfont', start=10.5, end=11.5, text='Credit'),
+            dict(style='def2', start=30.0, end=31.0, text='C'),
+            dict(style='def2', start=30.2, end=30.8, text='D'),
+        ]
+        pairs = self.sc.dialogue_overlap_pairs(cues)
+        self.assertEqual(len(pairs), 2)
+        self.assertEqual({p[1]['text'] for p in pairs}, {'Card', 'Credit'})
+        self.assertEqual(pairs[0][2], 10.5 if pairs[0][1]['text'] == 'Credit' else 11.0)
+
+    def test_pair_times_inset_and_mid(self):
+        self.assertEqual(self.sc.pair_times(100.0, 102.0), [100.1, 101.0, 101.9])
+        self.assertEqual(self.sc.pair_times(100.0, 100.2), [100.1])
+
+    def test_alpha_hide_adds_invisible_tag_to_matching_styles(self):
+        text = ('[Events]\n'
+                'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+                'Dialogue: 0,0:00:10.00,0:00:12.00,def2,,0,0,0,,Hello\n'
+                'Dialogue: 0,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,{\\pos(1,2)}Card\n')
+        layout = self.sc.rs._ass_layout(text)
+        out = self.sc._alpha_hide(text, layout, {'def2'})
+        self.assertIn(',def2,,0,0,0,,{\\alpha&HFF&}Hello', out)
+        self.assertIn(',mactitle,,0,0,0,,{\\pos(1,2)}Card', out)
+

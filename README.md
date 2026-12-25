@@ -219,7 +219,8 @@ Supported input formats are `.srt`, `.ass` and `.ssa`. The `subs` stage keeps
 the format. For `.ass` and `.ssa`, it changes the Start and End fields of
 `Dialogue:` lines. After overrides are applied it also prepends `{\an8}` to a
 `def2` dialogue cue when it overlaps any bottom text (skip this with
-`subs_lift=0` / `--no-lift`): any other cue drawn in
+`subs_lift=0` / `--no-lift`, which instead raises the dialogue Layer
+above every lower-half cue it overlaps): any other cue drawn in
 the lower half of the frame (`\pos`/`\move` y at or below half of
 `PlayResY`, an inline `\an1`-`\an3`/`\a1`-`\a3`, or a bottom-aligned
 style). Any positive overlap counts. Dialogue that is already positioned in
@@ -251,7 +252,9 @@ files and apply override files itself:
   (the `--overrides` format from `retime_subs.py`). One list entry per file;
   repeat `--overrides` in order.
 - `subs_lift` = `0` passes `--no-lift` to both retime calls: dialogue keeps
-  its source placement (no `{\an8}` prepended, positional tags kept).
+  its source placement (no `{\an8}` prepended, positional tags kept) and the
+  Layer of every dialogue cue that overlaps lower-half text is raised above
+  it (so the yellow dialogue draws on top of the sign/translation).
 - With `subs_overrides` set and `subs_plan` empty, `subs` uses the existing
   `subs_ref` plan (`fix_<label>/plan.json`). That needs `subs_ref` to be a
   source, not `target`; `subs2_overrides` always needs `subs_plan`.
@@ -552,11 +555,12 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-127 unit tests pass (2026-12-25):
+137 unit tests pass (2026-12-25):
 
-- 36 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
+- 40 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
   joins, cuts, dropped cues, clamping, tiny plan-gap jitter vs real cut vs
-  declared cut, `--no-lift`, SRT
+  declared cut, `--no-lift` (dialogue Layer raised above overlapping bottom
+  text), SRT
   numbering/renumbering, ASS preservation, `Video File:` header rewrite,
   overrides (timing, `pos`, `nowrap`, BOM/CRLF, repeatable CLI), bottom-text
   top lift (any overlap, positioned lower-half dialogue repositioned, top-half
@@ -576,9 +580,11 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 - 19 tests for `sign_overrides.py`: cue parsing, cue windows and merge
   intervals, event matching/skip, fade/shared flags, min-shift skipping,
   apply-check round trip and mask edge cases.
-- 17 tests for `sign_collisions.py`: row banding, sample times, collision
+- 23 tests for `sign_collisions.py`: row banding, sample times, collision
   stats (lower half only), edge-clipping flags, cue picking/ambiguity,
-  position rewrite incl. CRLF line endings, and PlayResX parsing.
+  position rewrite incl. CRLF line endings, PlayResX parsing, and the
+  `--dialogue-overlap` scan (mask dilation, occlusion, pair/time helpers,
+  alpha hiding).
 - 5 tests for `contact_sheet.py`: window time stepping, edge-review time
   pairs, and argument validation.
 - 7 tests for the `subs` stage (`test_pipeline_subs.py`): legacy 16-column

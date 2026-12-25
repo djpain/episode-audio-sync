@@ -433,19 +433,13 @@ def apply_overrides(text, overrides):
     return ''.join(out)
 
 
-def lift_dialogue_over_signs(text):
-    """Move dialogue to the top when any bottom text overlaps it.
+def _ass_layout(text):
+    """Parse ASS/SSA style alignments and event lines.
 
-    ASS/SSA only. Dialogue is the ``def2`` style. Bottom text is every other
-    cue that renders in the lower half of the frame: an explicit ``\\pos`` or
-    ``\\move`` y at or below half of PlayResY, an inline bottom alignment
-    (``\\an1-\\an3`` or legacy ``\\a1-\\a3``), or the style Alignment 1-3.
-    Unpositioned dialogue gets ``{\\an8}`` prepended. Dialogue that already
-    carries a position/alignment tag is only touched when it renders in the
-    lower half: its ``\\pos``/``\\move``/``\\an``/legacy ``\\a`` tags are
-    stripped (keeping every other override) and ``{\\an8}`` is prepended.
-    Dialogue placed in the upper half keeps its placement. Any positive
-    overlap (not just touching endpoints) lifts the whole cue.
+    Returns (lines, fields, cues, is_bottom): the original lines with
+    their line endings, the [Events] Format fields, the Dialogue cue
+    dicts (li, key, parts, si, ei, style, start, end, text) and
+    is_bottom(cue), True when the cue renders in the lower half.
     """
     lines = text.splitlines(keepends=True)
     section = ''
@@ -518,6 +512,26 @@ def lift_dialogue_over_signs(text):
             return int(m.group(1)) in (1, 2, 3)
         return styles.get(c['style'], 2) in (1, 2, 3)
 
+    return lines, fields, cues, is_bottom
+
+
+
+def lift_dialogue_over_signs(text):
+    """Move dialogue to the top when any bottom text overlaps it.
+
+    ASS/SSA only. Dialogue is the ``def2`` style. Bottom text is every other
+    cue that renders in the lower half of the frame: an explicit ``\\pos`` or
+    ``\\move`` y at or below half of PlayResY, an inline bottom alignment
+    (``\\an1-\\an3`` or legacy ``\\a1-\\a3``), or the style Alignment 1-3.
+    Unpositioned dialogue gets ``{\\an8}`` prepended. Dialogue that already
+    carries a position/alignment tag is only touched when it renders in the
+    lower half: its ``\\pos``/``\\move``/``\\an``/legacy ``\\a`` tags are
+    stripped (keeping every other override) and ``{\\an8}`` is prepended.
+    Dialogue placed in the upper half keeps its placement. Any positive
+    overlap (not just touching endpoints) lifts the whole cue.
+    """
+    lines, fields, cues, is_bottom = _ass_layout(text)
+
     def plain(t):
         return re.sub(r'\{[^}]*\}', '', t).replace('\\N', ' ').strip()
 
@@ -568,6 +582,65 @@ def lift_dialogue_over_signs(text):
     return ''.join(out), lifted
 
 
+def raise_dialogue_layer(text):
+    """Draw dialogue over the other lower-half text it overlaps.
+
+    ASS/SSA only. Dialogue is the ``def2`` style. libass spreads overlapping
+    cues apart only when they share a Layer and are unpositioned; a raised
+    Layer puts the dialogue on top of the sign/translation it covers instead.
+    Only dialogue cues that overlap a lower-half non-dialogue cue in time are
+    raised, to that cue's Layer + 1. Returns (text, raised) where raised lists
+    one dict per changed cue.
+    """
+    lines, fields, cues, is_bottom = _ass_layout(text)
+    if not fields or 'layer' not in fields:
+        return text, []
+    li = fields.index('layer')
+
+    def as_layer(c):
+        try:
+            return int(c['parts'][li].strip())
+        except ValueError:
+            return 0
+
+    def plain(t):
+        return re.sub(r'\{[^}]*\}', '', t).replace('\\N', ' ').strip()
+
+    others = [c for c in cues if c['style'] not in DIALOGUE_STYLES and is_bottom(c)]
+    raised = []
+    for ci, c in enumerate(cues, 1):
+        if c['style'] not in DIALOGUE_STYLES:
+            continue
+        best = 0.0
+        hit = None
+        top = -1
+        for t in others:
+            ov = min(c['end'], t['end']) - max(c['start'], t['start'])
+            if ov > 1e-9:
+                top = max(top, as_layer(t))
+                if ov > best:
+                    best, hit = ov, t
+        if hit is None:
+            continue
+        layer = top + 1
+        if layer > as_layer(c):
+            raw = c['parts'][li]
+            lead = raw[:len(raw) - len(raw.lstrip())]
+            c['parts'][li] = lead + str(layer)
+            c['raised'] = True
+            raised.append(dict(cue=ci, start=c['start'], end=c['end'],
+                               overlap=best, layer=layer,
+                               text=plain(c['text']),
+                               trigger_style=hit['style'],
+                               trigger_text=plain(hit['text'])))
+    if not raised:
+        return text, []
+    replaced = {c['li']: c['key'] + ':' + ','.join(c['parts'])
+                for c in cues if c.get('raised')}
+    out = [replaced.get(i, line) for i, line in enumerate(lines)]
+    return ''.join(out), raised
+
+
 def set_video_file(text, name):
     """Rewrite the ASS/SSA Audio/Video File header lines to name.
 
@@ -615,6 +688,8 @@ def convert(raw, suffix, mapper, overrides=None, video_file=None, return_lifted=
             out = apply_overrides(out, overrides)
         if lift:
             out, lifted = lift_dialogue_over_signs(out)
+        else:
+            out, lifted = raise_dialogue_layer(out)
         if video_file:
             out = set_video_file(out, video_file)
         enc = encoding
@@ -669,17 +744,21 @@ def main():
     print(f'{src.name}: {total} cues kept, {dropped} dropped, {clipped} clipped/clamped, '
           f'{flagged} reading-time flags')
     if args.no_lift:
-        print('moved 0 cues to top (lift disabled)')
+        print(f'raised {len(lifted)} dialogue cues above signs (layer)')
+        for m in lifted:
+            print(f"  cue {m['cue']} {m['start']:.2f}-{m['end']:.2f}s "
+                  f"layer {m['layer']} [{m.get('trigger_style', '')}] "
+                  f"{m.get('trigger_text', '')[:48]}: {m['text'][:80]}")
     else:
         print(f'moved {len(lifted)} cues to top (any overlap with bottom text)')
-    for m in lifted:
-        print(f"  cue {m['cue']} {m['start']:.2f}-{m['end']:.2f}s "
-              f"overlap {m['overlap']:.2f}s [{m.get('trigger_style', '')}] "
-              f"{m.get('trigger_text', '')[:48]}: {m['text'][:80]}")
-        if m.get('repositioned'):
-            print(f"    repositioned (stripped {m.get('old_tag', '')})")
-        if m.get('top_collision'):
-            print(f"    also overlaps top text: {m['top_collision'][:80]}")
+        for m in lifted:
+            print(f"  cue {m['cue']} {m['start']:.2f}-{m['end']:.2f}s "
+                  f"overlap {m['overlap']:.2f}s [{m.get('trigger_style', '')}] "
+                  f"{m.get('trigger_text', '')[:48]}: {m['text'][:80]}")
+            if m.get('repositioned'):
+                print(f"    repositioned (stripped {m.get('old_tag', '')})")
+            if m.get('top_collision'):
+                print(f"    also overlaps top text: {m['top_collision'][:80]}")
     for r in report:
         if 'flags' in r:
             print(f"  cue {r['cue']} {r['start']:.2f}-{r['end']:.2f}s "

@@ -118,6 +118,27 @@ Runs automatically after overrides on ASS/SSA files. Pass `--no-lift` (or set
 the manifest column `subs_lift` to `0`) to skip it per episode - used when the
 group wants hardcoded title text covered instead (current ep1 policy).
 
+With `--no-lift`, `retime_subs.raise_dialogue_layer` runs instead: every
+dialogue cue that overlaps a lower-half non-dialogue cue in time gets
+`Layer` = max overlapping other Layer + 1 (only the Layer field changes), so
+yellow dialogue draws over the white card instead of under it. Note that
+this removes libass's same-layer collision stacking for those cues, so check
+the rendered result; it also cannot make a full line that sits inside a big
+card readable (see `sign_collisions.py --dialogue-overlap`).
+
+## Dialogue-overlap scan (`sign_collisions.py --dialogue-overlap`)
+
+Finds dialogue that shares screen pixels with another subtitle cue (e.g. a
+`mactitle` card). Pairs are found by time overlap (>0.05 s) and sampled at
+start+0.1, middle and end-0.1 of the overlap. Each frame is rendered with
+the "alpha trick": every cue except the dialogue group (resp. the other
+group) gets `{\alpha&HFF&}` prepended, so the real stacked layout is
+measured. `overlap` = dilated-mask intersection (2 px); `occluded` = pixels
+of the dialogue mask where the full render looks more like the other-only
+render than the dialogue-only render (0 once the dialogue's Layer is above
+the card). `--crops DIR` writes side-by-side crops for every hit; treat hits
+as candidates and confirm readability with vision (vision wins).
+
 - Dialogue = the `def2` style. Everything else is "bottom text" only when it
   renders in the lower half: `\pos`/`\move` y at or below half of `PlayResY`,
   an inline `\an1`-`\an3` or legacy `\a1`-`\a3`, or a style whose Alignment is

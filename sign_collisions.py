@@ -256,6 +256,82 @@ def _slug(text):
     return s or 'cue'
 
 
+def dilate_mask(mask, r=2):
+    """Return mask widened by r pixels in every direction (zero-padded)."""
+    if r <= 0:
+        return mask
+    h, w = mask.shape
+    pad = np.pad(mask, r, mode='constant', constant_values=False)
+    out = np.zeros_like(mask)
+    for dy in range(2 * r + 1):
+        for dx in range(2 * r + 1):
+            out |= pad[dy:dy + h, dx:dx + w]
+    return out
+
+
+def sub_mask(plain, sub):
+    """Pixels where the subtitled frame differs from the plain frame."""
+    return (np.abs(plain.astype(np.int16) - sub.astype(np.int16)).sum(axis=2)
+            > DIFF_THRESHOLD)
+
+
+def overlap_pixels(mask_a, mask_b, r=2):
+    """Count pixels where the two masks intersect after dilating both."""
+    return int((dilate_mask(mask_a, r) & dilate_mask(mask_b, r)).sum())
+
+
+def occluded_pixels(plain, dlg, oth, full, mask_d):
+    """Pixels of the dialogue mask where the full render looks more like the
+    other-only render than the dialogue-only render (dialogue covered).
+
+    ``mask_d`` is the sub_mask(plain, dialogue-only) mask itself (no dilation):
+    with the dialogue drawn on top (higher Layer) the full render matches the
+    dialogue-only render at every dialogue pixel, so the count falls to ~0.
+    """
+    d1 = np.abs(full.astype(np.int16) - dlg.astype(np.int16)).sum(axis=2)
+    d2 = np.abs(full.astype(np.int16) - oth.astype(np.int16)).sum(axis=2)
+    return int(((d1 > d2) & mask_d).sum())
+
+
+def _alpha_hide(text, layout, hide):
+    """Return text with every cue whose style is in ``hide`` made invisible.
+
+    libass lays invisible cues out exactly like visible ones, so collision
+    stacking is preserved while only the wanted group shows in the render.
+    """
+    lines, fields, cues, _ = layout
+    ti = fields.index('text')
+    out = text.splitlines(keepends=True)
+    for c in cues:
+        if c['style'] in hide:
+            c['parts'][ti] = '{\\alpha&HFF&}' + c['parts'][ti]
+            out[c['li']] = c['key'] + ':' + ','.join(c['parts'])
+    return ''.join(out)
+
+
+def dialogue_overlap_pairs(cues, dialogue=rs.DIALOGUE_STYLES):
+    """(dialog cue, other cue) pairs whose on-screen time overlaps."""
+    dlg = [c for c in cues if c['style'] in dialogue]
+    oth = [c for c in cues if c['style'] not in dialogue]
+    pairs = []
+    for d in dlg:
+        for o in oth:
+            lo = max(d['start'], o['start'])
+            hi = min(d['end'], o['end'])
+            if hi - lo > 0.05:
+                pairs.append((d, o, lo, hi))
+    return pairs
+
+
+def pair_times(lo, hi):
+    """Sample times inside [lo, hi]: edges inset 0.1 s and the middle."""
+    span = hi - lo
+    if span <= 0.3:
+        return [round((lo + hi) / 2, 3)]
+    return sorted({round(lo + 0.1, 3), round((lo + hi) / 2, 3),
+                   round(hi - 0.1, 3)})
+
+
 # -------------------------------------------------------------------- modes
 
 def do_audit(a, text, cues, renderer):
@@ -316,6 +392,84 @@ def do_try_y(a, text, cues, renderer):
     return results
 
 
+def do_dialogue_overlap(a, text, renderer):
+    """Find dialogue that is overlapped by another subtitle cue on screen.
+
+    Uses the alpha trick: at each sample time the frame is rendered once with
+    only the dialogue cues visible and once with every other cue visible, so
+    the real (stacked) layout is measured. Masks are compared after a 2 px
+    dilation.
+    """
+    lines, fields, cues, _is_bottom = rs._ass_layout(text)
+    pairs = dialogue_overlap_pairs(cues)
+    if not pairs:
+        print('no dialogue cues overlap other cues')
+        return []
+    other_styles = sorted({o['style'] for _, o, _, _ in pairs})
+    dialogue_only = _alpha_hide(text, (lines, fields, cues, _is_bottom),
+                                set(other_styles))
+    other_only = _alpha_hide(text, (lines, fields, cues, _is_bottom),
+                             set(rs.DIALOGUE_STYLES))
+    times = sorted({t for _, _, lo, hi in pairs for t in pair_times(lo, hi)})
+    plain_cache, dlg_mask, oth_mask = {}, {}, {}
+    renderer.set_ass(dialogue_only)
+    for t in times:
+        plain_cache[t] = renderer.frame(t, False)
+        dlg_mask[t] = sub_mask(plain_cache[t], renderer.frame(t, True))
+    renderer.set_ass(other_only)
+    for t in times:
+        oth_mask[t] = sub_mask(plain_cache[t], renderer.frame(t, True))
+    rows = []
+    occl_cache = {}
+    for i, (d, o, lo, hi) in enumerate(pairs):
+        worst = 0
+        worst_t = None
+        for t in pair_times(lo, hi):
+            ov = overlap_pixels(dlg_mask[t], oth_mask[t])
+            if ov > worst:
+                worst, worst_t = ov, t
+        row = dict(index=i, start=round(lo, 3), end=round(hi, 3),
+                   dialogue_start=d['start'], dialogue_end=d['end'],
+                   dialogue_text=re.sub(r'\{[^}]*\}', '', d['text']),
+                   other_style=o['style'], other_start=o['start'],
+                   other_end=o['end'],
+                   other_text=re.sub(r'\{[^}]*\}', '', o['text']),
+                   overlap=worst, occluded=0, t=worst_t)
+        if worst:
+            t = worst_t
+            if t not in occl_cache:
+                renderer.set_ass(dialogue_only)
+                dlg_f = renderer.frame(t, True)
+                renderer.set_ass(other_only)
+                oth_f = renderer.frame(t, True)
+                renderer.set_ass(text)
+                full_f = renderer.frame(t, True)
+                occl_cache[t] = occluded_pixels(plain_cache[t], dlg_f, oth_f,
+                                                full_f, dlg_mask[t])
+            row['occluded'] = occl_cache[t]
+        rows.append(row)
+        if worst:
+            print(f"{i:2d} {lo:8.2f}-{hi:8.2f}  overlap={worst:6d} px  "
+                  f"occluded={row['occluded']:6d} px  t={worst_t:.2f}  "
+                  f"[{o['style']}] {row['other_text'][:40]}  "
+                  f"|| {row['dialogue_text'][:40]}")
+            if a.crops:
+                renderer.set_ass(text)
+                plain = plain_cache[worst_t]
+                sub = renderer.frame(worst_t, True)
+                name = f'dlg_{i:02d}_{_slug(row["dialogue_text"])}.png'
+                save_crop(Path(a.crops) / name, plain, sub)
+    hits = [r for r in rows if r['overlap'] > 0]
+    occ = [r for r in hits if r['occluded'] > 0]
+    print(f'{len(pairs)} dialogue/other overlaps, {len(hits)} with mask '
+          f'intersection, {len(occ)} with dialogue pixels occluded '
+          f'({len(times)} sample times)')
+    if a.json:
+        Path(a.json).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.json).write_text(json.dumps(rows, ensure_ascii=False, indent=1) + '\n')
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('video')
@@ -332,6 +486,9 @@ def main():
     ap.add_argument('--x', type=float, default=None,
                     help='x for --try-y (default PlayResX / 2)')
     ap.add_argument('--try-out', help='write ASS with the first --try-y y applied')
+    ap.add_argument('--dialogue-overlap', action='store_true',
+                    help='scan for dialogue covered by another subtitle cue '
+                         '(alpha trick on the real layout)')
     a = ap.parse_args()
 
     ass_path = Path(a.ass).resolve()
@@ -340,8 +497,8 @@ def main():
         if val and Path(val).resolve() in (ass_path, video_path):
             sys.exit(f'{flag} would overwrite an input file: {val}')
     text = Path(a.ass).read_text(encoding='utf-8-sig', errors='replace')
-    cues = parse_ass_cues(text, a.style)
-    if not cues:
+    cues = None if a.dialogue_overlap else parse_ass_cues(text, a.style)
+    if cues is not None and not cues:
         sys.exit(f'no cues with style {a.style!r} in {a.ass}')
     if a.try_y and a.x is None:
         px = playres_x(text)
@@ -352,7 +509,9 @@ def main():
     if a.crops:
         Path(a.crops).mkdir(parents=True, exist_ok=True)
 
-    if a.try_y:
+    if a.dialogue_overlap and not a.try_y:
+        do_dialogue_overlap(a, text, renderer)
+    elif a.try_y:
         if a.cue is None and a.at is None:
             sys.exit('--try-y needs --cue and/or --at')
         do_try_y(a, text, cues, renderer)

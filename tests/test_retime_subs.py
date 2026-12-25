@@ -425,12 +425,62 @@ class LiftOverlapTest(unittest.TestCase):
         self.assertIn(b'{\\an8}Boundary line', data)
 
     def test_convert_lift_false_keeps_source_placement(self):
-        data, _, lifted = rs.convert(self.ASS.encode(), '.ass', self.m,
+        data, _, raised = rs.convert(self.ASS.encode(), '.ass', self.m,
                                      return_lifted=True, lift=False)
-        self.assertEqual(lifted, [])
+        self.assertTrue(raised)
+        self.assertEqual(len(raised), 7)
         self.assertIn(b',def2,,0,0,0,,Boundary line', data)
         self.assertNotIn(b'{\\an8}Boundary line', data)
         self.assertIn(b'{\\a6\\pos(720,900)}Lonely low', data)
+
+
+class RaiseLayerTest(unittest.TestCase):
+    def setUp(self):
+        self.ASS = LiftOverlapTest.ASS
+        self.m = LiftOverlapTest.m
+
+    def test_raises_overlapping_dialogue_above_bottom_signs(self):
+        out, raised = rs.raise_dialogue_layer(self.ASS)
+        names = [r['text'] for r in raised]
+        self.assertIn('Boundary line', names)
+        self.assertIn('Low placed', names)
+        self.assertNotIn('Lonely low', names)       # overlaps nothing
+        self.assertNotIn('Touching line', names)    # touching only
+        self.assertNotIn('Under top caption', names)  # card is top-half
+        self.assertIn('Dialogue: 1,0:00:11.70,0:00:12.50,def2,,0,0,0,,Boundary line', out)
+        self.assertIn('Dialogue: 1,0:00:60.50,0:00:61.50,def2,,0,0,0,,{\\a6\\pos(720,832.5)', out)
+        self.assertIn('Dialogue: 0,0:00:63.00,0:00:64.00,def2,,0,0,0,,{\\a6\\pos(720,900)}Lonely low', out)
+        self.assertIn('Dialogue: 0,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,{\\pos(720,978.75)}Name Card', out)
+
+    def test_raises_one_above_the_highest_overlapping_layer(self):
+        text = self.ASS.replace(
+            'Dialogue: 0,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,{\\pos(720,978.75)}Name Card',
+            'Dialogue: 2,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,{\\pos(720,978.75)}Name Card')
+        out, raised = rs.raise_dialogue_layer(text)
+        hit = [r for r in raised if r['text'] == 'Boundary line'][0]
+        self.assertEqual(hit['layer'], 3)
+        self.assertIn('Dialogue: 3,0:00:11.70,0:00:12.50,def2', out)
+
+    def test_idempotent(self):
+        out, _ = rs.raise_dialogue_layer(self.ASS)
+        again, second = rs.raise_dialogue_layer(out)
+        self.assertEqual(second, [])
+        self.assertEqual(again, out)
+
+    def test_timing_text_and_position_untouched(self):
+        out, raised = rs.raise_dialogue_layer(self.ASS)
+        a = [l for l in self.ASS.splitlines() if l.startswith('Dialogue:')]
+        b = [l for l in out.splitlines() if l.startswith('Dialogue:')]
+        self.assertEqual(len(a), len(b))
+        changed = 0
+        for x, y in zip(a, b):
+            fa, fb = x.split(','), y.split(',')
+            self.assertEqual(fa[1:], fb[1:], 'only Layer may change')
+            if fa[0] != fb[0]:
+                changed += 1
+                self.assertEqual(fa[0], 'Dialogue: 0')
+                self.assertEqual(fb[0], 'Dialogue: 1')
+        self.assertEqual(changed, len(raised))
 
 
 class ReadingTimeTest(unittest.TestCase):
