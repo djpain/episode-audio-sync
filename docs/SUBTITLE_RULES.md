@@ -53,8 +53,27 @@ Each entry in an overrides JSON list:
   `"x,y"`) sets placement. `pos` removes an existing `\pos`/`\move` and
   prepends `{\pos(x,y)}`; it keeps `\an` / legacy `\a` alignment so the
   anchor meaning of y (top / middle / bottom edge) stays as the cue had it.
+- Optional `nowrap: true` prepends `{\q2}` (and removes any existing `\qN`):
+  libass breaks lines only at explicit `\N`, so a long one-line sign no longer
+  wraps at the style margins into a second line that can fall off the bottom
+  of the frame. Required when a sign does not fit on one wrapped line.
 - Ordering: the plan is applied first, then overrides in file order, then
   the bottom-text lift (below).
+
+## Fitting inside the frame
+
+Every subtitle must render fully inside the picture: no band may touch row 0
+or the last row. `sign_collisions.py` reports `clipped=yes` when any sample
+touches the top or bottom edge (separate from `coll`; do not confuse it with
+burned-in-text hits). A clipped sign is a hard failure, not a nitpick.
+Fixes, in order of preference:
+
+- `nowrap: true` when the text is one logical line that libass wrapped and the
+  single line fits the frame width.
+- `pos` to move the cue (and/or re-anchor) so the full text fits, still
+  clearing burned-in text (below).
+- Split into multiple cues with explicit `\N` only if the sign is genuinely
+  two lines in the picture.
 
 ## Sign timing (`sign_overrides.py`)
 
@@ -122,8 +141,10 @@ uniforms, tablecloths, stars) produces hits too, dim or coloured burned-in
 text can be missed, and a zero count is a hint, not proof. Confirm every hit
 by eye across the whole cue interval, including clipping.
 
-1. Run the audit and collect the cues with `coll > 0` (`--crops DIR` writes
-   plain|subtitled bottom-band strips for them).
+1. Run the audit and collect the cues with `coll > 0` and those with
+   `clipped=yes` (`--crops DIR` writes plain|subtitled bottom-band strips;
+   they are included in the crop set). Fix clipping first (see "Fitting
+   inside the frame").
 2. **Vision-confirm every hit.** Only hidden caption text is a real collision.
 3. Use `--try-y y1,y2,...` (`--cue`/`--at` must select exactly one cue; `--x`
    defaults to PlayResX / 2) to find a y with collision 0. Prefer below the
@@ -148,6 +169,6 @@ by eye across the whole cue interval, including clipping.
 - Long jobs (streamhash over a 3 GB file, remux) run in the background; do
   not wait in a foreground call.
 - In `cmd | tee log`, the shell exit status is `tee`'s, not `cmd`'s.
-- The collision audit is committed as `sign_collisions.py` (audit + `--try-y`).
-  Remaining one-off review helpers (per-episode crop sheets) are in
-  `~/.hermes/cache/scratch` and are ephemeral.
+- The collision audit is committed as `sign_collisions.py` (audit + `--try-y`,
+  includes the `clipped` edge check). Remaining one-off review helpers are
+  in `~/.hermes/cache/scratch` and are ephemeral.

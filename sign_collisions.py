@@ -85,8 +85,10 @@ def sample_times(cue):
 def collision_stats(plain, sub):
     """Compare a plain frame and a subtitled frame (H x W x 3 arrays).
 
-    Returns dict(coll, sub_bands, bright_bands): collision pixel count and
-    row bands of the subtitle mask and of the burned-in candidates.
+    Returns dict(coll, sub_bands, bright_bands, clipped): collision pixel
+    count, row bands of the subtitle mask, row bands of the burned-in
+    candidates, and whether any subtitle band touches the frame edge
+    (clipped at row 0 or the last row).
     """
     p = plain.astype(np.int16)
     s = sub.astype(np.int16)
@@ -97,7 +99,9 @@ def collision_stats(plain, sub):
     coll = int((diff & bright).sum())
     sub_bands = bands(np.where(diff.sum(axis=1) > MIN_ROW_PIXELS)[0])
     bright_bands = bands(np.where(bright.sum(axis=1) > MIN_ROW_PIXELS)[0])
-    return dict(coll=coll, sub_bands=sub_bands, bright_bands=bright_bands)
+    clipped = bool(sub_bands and (sub_bands[0][0] <= 0 or sub_bands[-1][1] >= h - 1))
+    return dict(coll=coll, sub_bands=sub_bands, bright_bands=bright_bands,
+                clipped=clipped)
 
 
 def pick_cue(cues, text=None, at=None):
@@ -207,16 +211,22 @@ class Renderer:
 
 
 def cue_stats(renderer, times):
-    """Max collision stats over the sample times, plus the worst time."""
+    """Max collision stats over the sample times, plus the worst time.
+
+    ``clipped`` is true if any sample touches the frame edge.
+    """
     worst = None
     worst_t = times[0]
+    clipped = False
     for t in times:
         plain = renderer.frame(t, False)
         sub = renderer.frame(t, True)
         st = collision_stats(plain, sub)
+        clipped = clipped or st['clipped']
         if worst is None or st['coll'] > worst['coll']:
             worst = st
             worst_t = t
+    worst['clipped'] = clipped
     worst['t'] = worst_t
     return worst
 
@@ -254,19 +264,22 @@ def do_audit(a, text, cues, renderer):
     for i, c in enumerate(cues):
         st = cue_stats(renderer, sample_times(c))
         label = (f"{i:2d} {c['start']:8.2f}-{c['end']:8.2f}  coll={st['coll']:6d}  "
-                 f"t={st['t']:.2f}  sub={st['sub_bands']}  bright={st['bright_bands']}  "
+                 f"clipped={'yes' if st['clipped'] else 'no ':3s}  t={st['t']:.2f}  "
+                 f"sub={st['sub_bands']}  bright={st['bright_bands']}  "
                  f"{c['text'][:44]}")
         print(label)
         rows.append(dict(index=i, start=c['start'], end=c['end'], text=c['text'],
                          coll=st['coll'], t=st['t'], sub_bands=st['sub_bands'],
-                         bright_bands=st['bright_bands']))
-        if a.crops and (st['coll'] > 0 or a.all_cues):
+                         bright_bands=st['bright_bands'], clipped=st['clipped']))
+        if a.crops and (st['coll'] > 0 or st['clipped'] or a.all_cues):
             plain = renderer.frame(st['t'], False)
             sub = renderer.frame(st['t'], True)
             name = f'{i:02d}_{_slug(c["text"])}.png'
             save_crop(Path(a.crops) / name, plain, sub)
     hits = [r for r in rows if r['coll'] > 0]
-    print(f'{len(cues)} cues, {len(hits)} with collisions > 0 (vision-check each)')
+    clipped = [r for r in rows if r['clipped']]
+    print(f'{len(cues)} cues, {len(hits)} with collisions > 0, '
+          f'{len(clipped)} clipped at a frame edge (vision-check each)')
     if a.json:
         Path(a.json).parent.mkdir(parents=True, exist_ok=True)
         Path(a.json).write_text(json.dumps(rows, ensure_ascii=False, indent=1) + '\n')
@@ -286,10 +299,11 @@ def do_try_y(a, text, cues, renderer):
             first_text = newtext
         renderer.set_ass(newtext)
         st = cue_stats(renderer, times)
-        print(f"  y={y:g}: max coll={st['coll']:5d}  t={st['t']:.2f}  "
+        print(f"  y={y:g}: max coll={st['coll']:5d}  "
+              f"clipped={'yes' if st['clipped'] else 'no'}  t={st['t']:.2f}  "
               f"sub={st['sub_bands']}")
         results.append(dict(y=y, coll=st['coll'], t=st['t'],
-                            sub_bands=st['sub_bands']))
+                            sub_bands=st['sub_bands'], clipped=st['clipped']))
         if a.crops:
             mid = round((cue['start'] + cue['end']) / 2, 3)
             plain = renderer.frame(mid, False)

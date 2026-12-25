@@ -271,9 +271,12 @@ Each cue is rendered without and with the subtitles at up to three points
 (start+0.3, mid, end-0.3) and the maximum collision count is reported. The
 mask covers the whole overlay visible at that time (dialogue and other cues
 included). It is a screen, not a text detector: bright artwork gives false
-hits and dim or coloured text can be missed. Confirm every hit by eye and
-check the whole cue interval and clipping, not just the count. See
-`docs/SUBTITLE_RULES.md` for the procedure and the `pos` override format.
+hits and dim or coloured text can be missed. The audit also reports
+`clipped=yes` when any subtitle band touches the frame edge (row 0 or the
+last row) at any sample — a sign that is cut off or wraps off the bottom;
+fix it with a `nowrap` or `pos` override. Confirm every hit by eye and check
+the whole cue interval and clipping, not just the count. See
+`docs/SUBTITLE_RULES.md` for the procedure and the override format.
 
 ### Fonts
 
@@ -411,24 +414,29 @@ file.
 `retime_subs.py` accepts `--overrides FILE.json` (repeatable; several files
 are applied in order) to patch single cues after the plan is applied. Each
 entry has a `style`, a `text` substring of the cue, the post-plan `old_start`
-and optional `start` / `end` / `pos`:
+and optional `start` / `end` / `pos` / `nowrap`:
 
 ```
 {"style": "def2", "text": "Planet Example", "old_start": 22.07,
  "start": 18.58, "end": 22.47}
 {"style": "mactitle", "text": "Planet Example", "old_start": 297.23,
  "pos": [720, 1060]}
+{"style": "mactitle", "text": "Sample Name", "old_start": 419.9,
+ "nowrap": true}
 ```
 
 Every entry must match exactly one cue, or the run fails. Timing overrides
-change only the Start/End fields; `pos` changes the cue's placement tags.
-Text, styles, BOM and line endings stay the same. `old_start` is in the
-post-plan timeline, so an overrides file belongs to its plan. `pos` (`[x,y]`
-or `"x,y"`) forces the cue's anchor: an existing `\pos`/`\move` is removed
-(other overrides, including `\an`/legacy `\a` alignment, are kept) and
-`{\pos(x,y)}` is prepended. It is used to keep a sign off text burned into
-the picture, which has no ASS cue and cannot be detected from the subtitle
-file alone.
+change only the Start/End fields; `pos` changes the cue's placement tags and
+`nowrap: true` prepends `{\q2}`. Text, styles, BOM and line endings stay the
+same. `old_start` is in the post-plan timeline, so an overrides file belongs
+to its plan. `pos` (`[x,y]` or `"x,y"`) forces the cue's anchor: an existing
+`\pos`/`\move` is removed (other overrides, including `\an`/legacy `\a`
+alignment, are kept) and `{\pos(x,y)}` is prepended. It is used to keep a
+sign off text burned into the picture, which has no ASS cue and cannot be
+detected from the subtitle file alone. `nowrap` (`\q2`, line breaks only at
+explicit `\N`) stops libass wrapping a long one-line sign at the margins
+into a second line that falls off the bottom of the frame; an existing `\q`
+tag is replaced.
 
 ### Song lyric overrides (song_overrides.py)
 
@@ -494,14 +502,14 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-110 unit tests pass (2026-12-25):
+114 unit tests pass (2026-12-25):
 
-- 20 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
+- 21 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
   joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation,
   bottom-text top lift (any overlap, positioned lower-half dialogue
-  repositioned, top-half untouched, SRT skip), overrides incl. `pos` handling,
-  repeated CLI overrides, CLI round trip and unsupported format,
-  plus small and large source overlaps.
+  repositioned, top-half untouched, SRT skip), overrides incl. `pos` and
+  `nowrap` handling, repeated CLI overrides, CLI round trip and unsupported
+  format, plus small and large source overlaps.
 - 3 tests for `refine_plan.py`: constant lag, speed drift and step split.
 - 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
   clamping at both ends, snapping in removed material, chapter ends and
@@ -516,9 +524,9 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
   container whose samples are only 16-bit aligned), a lossy AAC source that
   stays 16 despite a full-precision extract, a 24-bit target forcing 24-bit,
   and an undecodable file failing.
-- 14 tests for `sign_collisions.py`: row banding, sample times, collision
-  stats (lower half only), cue picking/ambiguity, position rewrite incl. CRLF
-  line endings, and PlayResX parsing.
+- 17 tests for `sign_collisions.py`: row banding, sample times, collision
+  stats (lower half only), edge-clipping flags, cue picking/ambiguity,
+  position rewrite incl. CRLF line endings, and PlayResX parsing.
 
 `tests/make_smoke_slice.sh` builds short slices from three files for a smoke
 test. On the test slice, all stages passed. The output had 6 streams: 1 video

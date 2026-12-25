@@ -208,6 +208,18 @@ class OverridesTest(unittest.TestCase):
         self.assertIn('Dialogue: 0,0:00:00.95,0:00:02.05,mactitle,,0,0,0,,'
                       '{\\pos(720,1060)}{\\c&HFFFFFF&}Planet Example', out)
 
+    def test_override_nowrap_prepends_q2_and_replaces_existing_q(self):
+        text = ('[Events]\n'
+                'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+                'Dialogue: 0,0:00:01.00,0:00:02.00,mactitle,,0,0,0,,'
+                '{\\q1\\a6\\fscx77.5\\pos(720,978.75)}{\\c&HFFFFFF&}Sample Name von Müster\n')
+        ov = [{'style': 'mactitle', 'text': 'Sample Name', 'old_start': 1.0,
+               'nowrap': True}]
+        out = rs.apply_overrides(text, ov)
+        self.assertIn('{\\q2}{\\a6\\fscx77.5\\pos(720,978.75)}{\\c&HFFFFFF&}'
+                      'Sample Name von Müster', out)
+        self.assertNotIn('\\q1', out)
+
     def test_override_must_match_exactly_one_cue(self):
         text = self.ASS.decode('utf-8-sig')
         with self.assertRaisesRegex(ValueError, 'matched 0'):

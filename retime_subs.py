@@ -27,6 +27,7 @@ AN_TAG = re.compile(r'\\an([1-9])')
 A_TAG = re.compile(r'\\a(\d+)')
 STRIP_POS_TAG = re.compile(r'\\(?:pos\s*\([^)]*\)|move\s*\([^)]*\)|an[1-9]|a(?=\d)\d+)')
 STRIP_POS_MOVE_TAG = re.compile(r'\\(?:pos\s*\([^)]*\)|move\s*\([^)]*\))')
+STRIP_WRAP_TAG = re.compile(r'\\q[0-3]')
 
 
 def parse_clock(s):
@@ -299,13 +300,29 @@ def set_position(text, pos):
     return '{' + order + '}' + re.sub(r'\{([^}]*)\}', repl, text)
 
 
+def set_nowrap(text):
+    """Disable automatic line wrapping for a cue (``\\q2``), keeping other tags.
+
+    libass wraps a long line at the style margins even when ``\\pos`` is set,
+    which can push a second line off the bottom of the frame.  ``\\q2`` makes
+    the line break only at explicit ``\\N``.  An existing ``\\q`` tag is
+    replaced.
+    """
+    def repl(m):
+        inner = STRIP_WRAP_TAG.sub('', m.group(1))
+        return '{' + inner + '}' if inner.strip() else ''
+
+    return '{\\q2}' + re.sub(r'\{([^}]*)\}', repl, text)
+
+
 def apply_overrides(text, overrides):
     """Apply manual timing overrides to retimed ASS/SSA text.
 
     Each override is a dict with 'style', 'text' (substring of the cue text),
     'old_start' (seconds, in the post-plan timeline) and optional 'start' /
-    'end' (seconds).  Every override must match exactly one Dialogue cue;
-    otherwise ValueError is raised so nothing partial is written.
+    'end' (seconds), 'pos' (x,y) and 'nowrap' (true adds \q2).  Every override
+    must match exactly one Dialogue cue; otherwise ValueError is raised so
+    nothing partial is written.
     """
     lines = text.splitlines(keepends=True)
     hits = [0] * len(overrides)
@@ -329,6 +346,8 @@ def apply_overrides(text, overrides):
                         f[2] = ass_time(float(ov['end']))
                     if 'pos' in ov:
                         f[9] = set_position(f[9], ov['pos'])
+                    if ov.get('nowrap'):
+                        f[9] = set_nowrap(f[9])
                     hits[i] += 1
                     line = 'Dialogue:' + ','.join(f)
                     break

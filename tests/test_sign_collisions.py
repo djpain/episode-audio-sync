@@ -69,6 +69,26 @@ class CollisionStatsTest(unittest.TestCase):
         st = self.sc.collision_stats(plain, sub)
         self.assertEqual(st['coll'], 0)
         self.assertEqual(st['sub_bands'], [])
+        self.assertFalse(st['clipped'])
+
+    def test_clipped_when_mask_reaches_last_row(self):
+        plain, sub = self._frames()
+        sub[90:100, 20:60] = 255      # subtitle band runs into row 99 (h-1)
+        st = self.sc.collision_stats(plain, sub)
+        self.assertTrue(st['clipped'])
+        self.assertEqual(st['sub_bands'][-1][1], 99)
+
+    def test_clipped_when_mask_reaches_first_row(self):
+        plain, sub = self._frames()
+        sub[0:8, 20:60] = 255
+        st = self.sc.collision_stats(plain, sub)
+        self.assertTrue(st['clipped'])
+
+    def test_not_clipped_when_band_inside_frame(self):
+        plain, sub = self._frames()
+        sub[60:70, 20:60] = 255
+        st = self.sc.collision_stats(plain, sub)
+        self.assertFalse(st['clipped'])
 
 
 @unittest.skipIf(np is None, 'numpy not installed')
