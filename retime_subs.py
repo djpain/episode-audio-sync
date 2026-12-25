@@ -20,6 +20,12 @@ import sys
 from pathlib import Path
 
 EPS = 0.002
+# Gaps smaller than this between plan segments are refine-fit jitter, not
+# removed source material: cues may span them instead of being clipped.
+JITTER_GAP = 0.2
+READ_MIN_DUR = 1.0        # seconds on screen
+READ_MAX_CPS = 20.0       # visible characters per second
+READ_MAX_SHRINK = 0.15    # source duration - target duration, seconds
 DIALOGUE_STYLES = ('def2',)
 POSITION_TAG = re.compile(r'\\(?:an[1-9]|a[1-9]|pos\s*\(|move\s*\()')
 POS_TAG = re.compile(r'\\(?:pos|move)\(([^)]*)\)')
@@ -101,7 +107,10 @@ class Mapper:
             a, b, sp, t0, t1 = segs[hits[-1]]
             return t0 + (min(max(t, a), b) - a) / sp, None
         for i in range(len(segs) - 1):
-            if segs[i][1] < t < segs[i + 1][0]:
+            a, b, sp, t0, t1 = segs[i]
+            if b < t < segs[i + 1][0]:
+                if segs[i + 1][0] - b <= JITTER_GAP:
+                    return t0 + (t - a) / sp, None
                 return segs[i + 1][3], 'snapped: in removed source material'
         return segs[-1][4], 'clamped: after source range'
 
@@ -155,7 +164,8 @@ class Mapper:
                 et = 'clipped: end in removed source'
 
         if j > i:
-            gap = any(segs[k][0] > segs[k - 1][1] + EPS for k in range(i + 1, j + 1))
+            gap = any(segs[k][0] > segs[k - 1][1] + JITTER_GAP
+                      for k in range(i + 1, j + 1))
             if gap:
                 te = segs[i][4]
                 j = i
@@ -221,6 +231,40 @@ def retime_srt(text, mapper):
     return result, report
 
 
+def dialogue_chars(text):
+    """Visible character count of a cue: tags removed, \\N counted as a space."""
+    t = re.sub(r'\{[^}]*\}', '', text).replace('\\N', ' ').replace('\\n', ' ')
+    return len(t.strip())
+
+
+def reading_time_flags(cues):
+    """Return cues whose display time looks too short for the text.
+
+    cues: dicts with cue, start, end, source_start, source_end, text (seconds).
+    Flags: 'short' (duration < READ_MIN_DUR), 'fast' (visible chars/second >
+    READ_MAX_CPS), 'shrunk' (target shorter than source by > READ_MAX_SHRINK).
+    Report only; the thresholds are heuristics.
+    """
+    out = []
+    for c in cues:
+        dur = c['end'] - c['start']
+        chars = dialogue_chars(c['text'])
+        cps = chars / dur if dur > 0 else 0.0
+        shrink = (c['source_end'] - c['source_start']) - dur
+        flags = []
+        if dur < READ_MIN_DUR:
+            flags.append('short')
+        if cps > READ_MAX_CPS:
+            flags.append('fast')
+        if shrink > READ_MAX_SHRINK:
+            flags.append('shrunk')
+        if flags:
+            out.append(dict(c, dur=round(dur, 3), chars=chars,
+                            cps=round(cps, 1), shrink=round(shrink, 3),
+                            flags=flags))
+    return out
+
+
 def retime_ass(text, mapper):
     lines = text.splitlines(keepends=True)
     section = ''
@@ -245,10 +289,13 @@ def retime_ass(text, mapper):
                 s, e = parse_clock(parts[si]), parse_clock(parts[ei])
             except ValueError:
                 continue
-            cues.append((li, key, parts, si, ei, s, e))
+            cues.append((li, key, parts, si, ei, s, e,
+                         fields.index('style') if 'style' in fields else None,
+                         fields.index('text') if 'text' in fields else None))
             line_cue[li] = len(cues) - 1
     report = []
-    for ci, (li, key, parts, si, ei, s, e) in enumerate(cues):
+    kept = []
+    for ci, (li, key, parts, si, ei, s, e, sti, txi) in enumerate(cues):
         res, why = mapper.map_interval(s, e)
         if res is None:
             parts[si] = None
@@ -260,11 +307,16 @@ def retime_ass(text, mapper):
             if status:
                 report.append(dict(cue=ci + 1, source_start=s, source_end=e,
                                    target_start=ts, target_end=te, action=status))
+            if sti is not None and txi is not None and parts[sti].strip() in DIALOGUE_STYLES:
+                kept.append(dict(cue=ci + 1, start=ts, end=te, source_start=s,
+                                 source_end=e, text=parts[txi]))
+    for f in reading_time_flags(kept):
+        report.append(dict(f, action='; '.join(f['flags'])))
     out = []
     for li, line in enumerate(lines):
         if li in line_cue:
             ci = line_cue[li]
-            _, key, parts, si, ei, s, e = cues[ci]
+            _, key, parts, si, ei, s, e, sti, txi = cues[ci]
             if parts[si] is None:
                 continue
             line = key + ':' + ','.join(parts)
@@ -581,9 +633,12 @@ def main():
     else:
         total = sum(1 for line in text.splitlines()
                     if line.lstrip().lower().startswith('dialogue:'))
-    dropped = sum(1 for r in report if r['action'].startswith('dropped'))
-    clipped = len(report) - dropped
-    print(f'{src.name}: {total} cues kept, {dropped} dropped, {clipped} clipped/clamped')
+    dropped = sum(1 for r in report
+                  if 'flags' not in r and r['action'].startswith('dropped'))
+    clipped = sum(1 for r in report if 'flags' not in r) - dropped
+    flagged = sum(1 for r in report if 'flags' in r)
+    print(f'{src.name}: {total} cues kept, {dropped} dropped, {clipped} clipped/clamped, '
+          f'{flagged} reading-time flags')
     print(f'moved {len(lifted)} cues to top (any overlap with bottom text)')
     for m in lifted:
         print(f"  cue {m['cue']} {m['start']:.2f}-{m['end']:.2f}s "
@@ -594,8 +649,14 @@ def main():
         if m.get('top_collision'):
             print(f"    also overlaps top text: {m['top_collision'][:80]}")
     for r in report:
-        print(f"  cue {r['cue']} source {r['source_start']:.3f}-{r['source_end']:.3f}s: "
-              f"{r['action']}")
+        if 'flags' in r:
+            print(f"  cue {r['cue']} {r['start']:.2f}-{r['end']:.2f}s "
+                  f"({r['dur']:.2f}s, {r['cps']:.1f} cps, source "
+                  f"{r['source_end'] - r['source_start']:.2f}s, "
+                  f"{', '.join(r['flags'])}): {r['text'][:80]}")
+        else:
+            print(f"  cue {r['cue']} source {r['source_start']:.3f}-{r['source_end']:.3f}s: "
+                  f"{r['action']}")
     sys.exit(0 if total else 1)
 
 

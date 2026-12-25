@@ -75,6 +75,21 @@ Fixes, in order of preference:
 - Split into multiple cues with explicit `\N` only if the sign is genuinely
   two lines in the picture.
 
+## Reading time
+
+`retime_subs.py` flags dialogue cues that are hard to read after mapping:
+`short` (on screen < 1.0 s), `fast` (> 20 visible characters per second) and
+`shrunk` (target more than 0.15 s shorter than its source). Visible characters
+are the text with `{...}` tags removed and `\N` counted as a space; only the
+dialogue style (`def2`) is checked. Flags are printed in `work/epNNN/subs.log`
+and never change timings. `shrunk` points at a cut or clamp in the mapping —
+fix that at the source (plan gap, override), not by stretching the cue. A
+proposed longer `end` must not overlap the next dialogue cue.
+
+Small gaps (≤ 0.2 s) between plan segments are refine-fit jitter: a cue that
+crosses one is mapped through both segments and keeps its duration. Only
+bigger gaps count as a removed source cut (`clipped: crosses source cut`).
+
 ## Sign timing (`sign_overrides.py`)
 
 - Detector input: video + the post-plan, pre-override synced ASS.

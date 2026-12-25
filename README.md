@@ -203,8 +203,14 @@ these ways:
 - If a cue starts or ends inside removed material, the script clips the cue at
   the join.
 - If a cue is fully inside removed material, the script drops the cue.
-- The script writes a summary with dropped and clipped cues to
-  `work/epNNN/subs.log`.
+- Gaps of 0.2 s or less between plan segments are treated as refine-fit
+  jitter, not removed material: a cue may span them and keeps its duration.
+  Only larger gaps clip (log line `clipped: crosses source cut`).
+- Dialogue cues are checked for reading time after mapping. A cue is flagged
+  when it is on screen for less than 1.0 s, faster than 20 characters per
+  second, or more than 0.15 s shorter than its source (`short`, `fast`,
+  `shrunk`). Flags are report only and printed in `work/epNNN/subs.log`; they
+  never change timings. `shrunk` points at a cut in the mapping.
 
 Supported input formats are `.srt`, `.ass` and `.ssa`. The `subs` stage keeps
 the format. For `.ass` and `.ssa`, it changes the Start and End fields of
@@ -540,14 +546,14 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-119 unit tests pass (2026-12-25):
+124 unit tests pass (2026-12-25):
 
-- 28 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
-  joins, cuts, dropped cues, clamping, SRT numbering/renumbering, ASS
-  preservation, `Video File:` header rewrite, overrides (timing, `pos`,
-  `nowrap`, BOM/CRLF, repeatable CLI), bottom-text top lift (any overlap,
-  positioned lower-half dialogue repositioned, top-half untouched, SRT skip)
-  and small/large source overlaps.
+- 33 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
+  joins, cuts, dropped cues, clamping, tiny plan-gap jitter vs real cut, SRT
+  numbering/renumbering, ASS preservation, `Video File:` header rewrite,
+  overrides (timing, `pos`, `nowrap`, BOM/CRLF, repeatable CLI), bottom-text
+  top lift (any overlap, positioned lower-half dialogue repositioned, top-half
+  untouched, SRT skip), reading-time flags and small/large source overlaps.
 - 3 tests for `refine_plan.py`: constant lag, speed drift and step split.
 - 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
   clamping at both ends, snapping in removed material, chapter ends and

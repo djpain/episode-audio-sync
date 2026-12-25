@@ -55,6 +55,36 @@ class MapperTest(unittest.TestCase):
         self.assertAlmostEqual(te, 10.0, places=3)
         self.assertIn('cut', status)
 
+    def test_tiny_plan_gap_is_not_a_cut(self):
+        # refine-fit jitter leaves a few-ms gap between segments; a cue that
+        # spans it keeps its full duration instead of being clipped.
+        plan = {'segments': [
+            {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
+             'source_start': 0.0, 'speed': 1.0},
+            {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
+             'source_start': 10.03, 'speed': 1.0},
+        ]}
+        m = rs.Mapper(plan)
+        res, why = m.map_interval(9.5, 11.0)
+        self.assertIsNone(why)
+        ts, te, status = res
+        self.assertAlmostEqual(ts, 9.5, places=3)
+        self.assertAlmostEqual(te, 10.97, places=3)
+        self.assertIsNone(status)
+
+    def test_real_gap_still_clips(self):
+        plan = {'segments': [
+            {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
+             'source_start': 0.0, 'speed': 1.0},
+            {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
+             'source_start': 10.5, 'speed': 1.0},
+        ]}
+        m = rs.Mapper(plan)
+        res, why = m.map_interval(9.5, 11.0)
+        ts, te, status = res
+        self.assertAlmostEqual(te, 10.0, places=3)
+        self.assertIn('cut', status)
+
     def test_cue_in_removed_gap_is_dropped(self):
         res, why = self.m.map_interval(14.5, 15.5)
         self.assertIsNone(res)
@@ -362,6 +392,42 @@ class LiftOverlapTest(unittest.TestCase):
                                      return_lifted=True)
         self.assertEqual(len(lifted), 5)
         self.assertIn(b'{\\an8}Boundary line', data)
+
+
+class ReadingTimeTest(unittest.TestCase):
+    def test_dialogue_chars_strips_tags_and_newlines(self):
+        text = "{\\an8}Hi\\Nthere {\\c&HFFFFFF&}y'all"
+        self.assertEqual(rs.dialogue_chars(text), len("Hi there y'all"))
+
+    def test_flags_short_fast_shrunk(self):
+        cues = [
+            dict(cue=1, start=0.0, end=2.0, source_start=0.0, source_end=2.0,
+                 text='Hello there.'),
+            dict(cue=2, start=10.0, end=10.5, source_start=10.0, source_end=10.5,
+                 text='Short'),
+            dict(cue=3, start=20.0, end=21.0, source_start=20.0, source_end=21.0,
+                 text='x' * 30),
+            dict(cue=4, start=30.0, end=32.0, source_start=30.0, source_end=33.5,
+                 text='Slightly long.'),
+        ]
+        by = {f['cue']: f for f in rs.reading_time_flags(cues)}
+        self.assertNotIn(1, by)
+        self.assertEqual(by[2]['flags'], ['short'])
+        self.assertEqual(by[3]['flags'], ['fast'])
+        self.assertEqual(by[4]['flags'], ['shrunk'])
+        self.assertAlmostEqual(by[4]['shrink'], 1.5)
+        self.assertAlmostEqual(by[3]['cps'], 30.0)
+
+    def test_report_includes_reading_flags_for_def2(self):
+        text = ('[Script Info]\nTitle: t\n\n[Events]\n'
+                'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+                'Dialogue: 0,0:00:01.00,0:00:01.50,def2,,0,0,0,,Way too fast to read this line\n')
+        plan = {'segments': [{'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
+                              'source_start': 0.0, 'speed': 1.0}]}
+        out, report = rs.retime_ass(text, rs.Mapper(plan))
+        flags = [r for r in report if 'flags' in r]
+        self.assertEqual(len(flags), 1)
+        self.assertEqual(flags[0]['flags'], ['short', 'fast'])
 
 
 if __name__ == '__main__':
