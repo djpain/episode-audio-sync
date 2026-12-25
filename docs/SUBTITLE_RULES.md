@@ -56,6 +56,8 @@ Each entry in an overrides JSON list:
 - A `def2` (dialogue) entry with `pos` is allowed: under the opt 3 policy
   (dialogue stays at the bottom, Layer raised above bottom text) it is the
   fix for a dialogue cue that is still unreadable inside a sign card.
+  Find y by rendering (dialogue-only vs other-only masks -> overlap 0) and
+  prefer placing the block above the card when there is no clean gap below it.
   Only one entry may match a given cue (`apply_overrides` stops at the first
   match): merge `pos` into the cue's existing timing entry instead of adding
   a second one for the same `old_start`.
@@ -122,7 +124,7 @@ small — a real cut under 0.2 s was found in ep4/5 plans that way.
 
 Runs automatically after overrides on ASS/SSA files. Pass `--no-lift` (or set
 the manifest column `subs_lift` to `0`) to skip it per episode - used when the
-group wants hardcoded title text covered instead (current ep1 policy).
+group wants hardcoded title text covered instead (current policy, all episodes).
 
 With `--no-lift`, `retime_subs.raise_dialogue_layer` runs instead: every
 dialogue cue that overlaps a lower-half non-dialogue cue in time gets

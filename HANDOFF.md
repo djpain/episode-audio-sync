@@ -28,8 +28,8 @@ neutral labels (`src1`, `src2`, `sub1`, `sub2`).
 
 ## Manifest and stages
 
-19 tab-separated columns:
-`ep  target  src1  src2  out  subs  subs_ref  sync_args  chapters_from  subs2  subs2_title  audio_order  audio_titles  cover_from  font_dirs  subs_title  subs_plan  subs_overrides  subs2_overrides`
+20 tab-separated columns:
+`ep  target  src1  src2  out  subs  subs_ref  sync_args  chapters_from  subs2  subs2_title  audio_order  audio_titles  cover_from  font_dirs  subs_title  subs_plan  subs_overrides  subs2_overrides  subs_lift`
 (`local/ep003.tsv` is the current worked example.) The last three columns are
 optional: `subs_plan` retimes `subs` and `subs2` from raw source ASS files
 through that plan; `subs_overrides` and `subs2_overrides` are colon lists of
@@ -241,3 +241,14 @@ User preferences (seen so far, applies to every episode):
   `subs_lift=0` per-episode lift switch (commit `c030198`, 127 tests).
   ep1/ep5 old backups + review dirs were removed 2026-12-25 at the user's
   request. Per-episode state: `DATA/PROJECT_RULES.md`.
+- **Opt 3 rollout 2026-12-25 (docs recorded)**: ep1 shipped with opt 3 + Layer
+  raise + sub1 7:00.11 `pos [720,760]` (verified from the muxed t5 `ffcfdc92…`,
+  which contains `{\pos(720,760)}{\a6}We've received reports`). ep2–5
+  manifests are already `subs_lift=0` and ep2's `mactitle` `pos` was removed
+  (`.bak-pos`), but the shipped ep2–5 MKVs are still the lift-rule builds;
+  opt-3 dry runs live in `/tmp/ep{2,3,4,5}dry2` and the dialogue-overlap crops
+  in `DATA/dialogue_overlap_review/ep{2,3,4,5}/`. Pending:
+  vision triage of remaining crops, ep4 sub2 105.51 `def2` `pos [720,820]`
+  (reverted, unconfirmed), ep1 sub1 7:24.91 still merged with the name card.
+  Per-episode settings: `DATA/PROJECT_RULES.md`
+  ("Per-episode settings (recorded 2026-12-25)").
