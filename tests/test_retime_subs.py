@@ -424,6 +424,14 @@ class LiftOverlapTest(unittest.TestCase):
         self.assertEqual(len(lifted), 5)
         self.assertIn(b'{\\an8}Boundary line', data)
 
+    def test_convert_lift_false_keeps_source_placement(self):
+        data, _, lifted = rs.convert(self.ASS.encode(), '.ass', self.m,
+                                     return_lifted=True, lift=False)
+        self.assertEqual(lifted, [])
+        self.assertIn(b',def2,,0,0,0,,Boundary line', data)
+        self.assertNotIn(b'{\\an8}Boundary line', data)
+        self.assertIn(b'{\\a6\\pos(720,900)}Lonely low', data)
+
 
 class ReadingTimeTest(unittest.TestCase):
     def test_dialogue_chars_strips_tags_and_newlines(self):

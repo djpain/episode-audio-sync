@@ -594,7 +594,8 @@ def set_video_file(text, name):
     return ''.join(lines)
 
 
-def convert(raw, suffix, mapper, overrides=None, video_file=None, return_lifted=False):
+def convert(raw, suffix, mapper, overrides=None, video_file=None, return_lifted=False,
+            lift=True):
     bom = raw.startswith(b'\xef\xbb\xbf')
     if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
         encoding = 'utf-16'
@@ -612,7 +613,8 @@ def convert(raw, suffix, mapper, overrides=None, video_file=None, return_lifted=
         out, report = retime_ass(text, mapper)
         if overrides:
             out = apply_overrides(out, overrides)
-        out, lifted = lift_dialogue_over_signs(out)
+        if lift:
+            out, lifted = lift_dialogue_over_signs(out)
         if video_file:
             out = set_video_file(out, video_file)
         enc = encoding
@@ -635,6 +637,9 @@ def main():
     ap.add_argument('--video-file', default=None,
                     help='rewrite the ASS/SSA [Script Info] Audio/Video File '
                          'header lines to this value')
+    ap.add_argument('--no-lift', action='store_true',
+                    help='keep dialogue at its source placement (skip the '
+                         'lift-over-signs rule)')
     args = ap.parse_args()
     plan = json.loads(Path(args.plan).read_text(encoding='utf-8-sig'))
     mapper = Mapper(plan)
@@ -647,7 +652,8 @@ def main():
             data = data.get('overrides', [])
         overrides.extend(data)
     data, report, lifted = convert(src.read_bytes(), dst.suffix, mapper, overrides,
-                                   args.video_file, return_lifted=True)
+                                   args.video_file, return_lifted=True,
+                                   lift=not args.no_lift)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(data)
     text = data.decode('utf-8-sig', errors='replace')
@@ -662,7 +668,10 @@ def main():
     flagged = sum(1 for r in report if 'flags' in r)
     print(f'{src.name}: {total} cues kept, {dropped} dropped, {clipped} clipped/clamped, '
           f'{flagged} reading-time flags')
-    print(f'moved {len(lifted)} cues to top (any overlap with bottom text)')
+    if args.no_lift:
+        print('moved 0 cues to top (lift disabled)')
+    else:
+        print(f'moved {len(lifted)} cues to top (any overlap with bottom text)')
     for m in lifted:
         print(f"  cue {m['cue']} {m['start']:.2f}-{m['end']:.2f}s "
               f"overlap {m['overlap']:.2f}s [{m.get('trigger_style', '')}] "

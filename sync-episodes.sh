@@ -132,7 +132,7 @@ wait_jobs() {
 run_episode() {
   local ep=$1 target=$2 src1=$3 src2=$4 out=$5 subs=$6 subs_ref=$7 sync_args=${8:-} chapters_from=${9:-}
   local subs2=${10:-} subs2_title=${11:-} audio_order=${12:-} audio_titles=${13:-} cover_from=${14:-} font_dirs=${15:-} subs_title=${16:-}
-  local subs_plan=${17:-} subs_overrides=${18:-} subs2_overrides=${19:-}
+  local subs_plan=${17:-} subs_overrides=${18:-} subs2_overrides=${19:-} subs_lift=${20:-}
   local -a extra=()
   [[ -n $sync_args ]] && read -r -a extra <<< "$sync_args"
   DIR="$WORK/ep$ep"
@@ -159,6 +159,7 @@ run_episode() {
     [[ -n $subs_plan ]] && echo "      subs_plan=$subs_plan"
     [[ -n $subs_overrides ]] && echo "      subs_overrides=$subs_overrides"
     [[ -n $subs2_overrides ]] && echo "      subs2_overrides=$subs2_overrides"
+    [[ $subs_lift == 0 ]] && echo "      subs_lift=0 (lift disabled)"
     [[ -n $src1 ]] && "$PY" "$ROOT/pick_streams.py" src1 "$src1" | sed 's/^/      stream: /'
     [[ -n $src2 ]] && "$PY" "$ROOT/pick_streams.py" src2 "$src2" | sed 's/^/      stream: /'
     local done_list=""
@@ -307,6 +308,8 @@ run_episode() {
   fi
   if ! stage_done subs; then
     logline "subtitles (${subs:-none} ref=${subs_ref:-src1})"
+    local -a liftargs=()
+    [[ $subs_lift == 0 ]] && liftargs=(--no-lift)
     rm -f "$DIR"/subtitles.* "$DIR"/subtitles2.* "$DIR"/subtitle_src.* "$DIR"/subtitle.meta \
       "$DIR"/fonts.tsv "$DIR"/subs2.meta
     rm -rf "$DIR"/fonts
@@ -350,7 +353,7 @@ run_episode() {
         local tmp="$DIR/.subtitles.tmp$ext"
         rm -f "$tmp"
         "$PY" "$ROOT/retime_subs.py" "$plan" "$s_in" "$tmp" \
-          ${ovargs[@]+"${ovargs[@]}"} > "$DIR/subs.log" 2>&1 \
+          ${liftargs[@]+"${liftargs[@]}"} ${ovargs[@]+"${ovargs[@]}"} > "$DIR/subs.log" 2>&1 \
           || { rm -f "$tmp"; logline "retime_subs failed (see subs.log)"; return 2; }
         mv -- "$tmp" "$DIR/subtitles$ext" \
           || { rm -f "$tmp"; logline "subtitle write failed"; return 2; }
@@ -365,7 +368,7 @@ run_episode() {
           logline "no audio label matches subs_ref=$ref (labels: ${LABELS[*]})"; return 2
         fi
         "$PY" "$ROOT/retime_subs.py" "$DIR/fix_$ref_label/plan.json" "$s_in" \
-          "$DIR/subtitles$ext" > "$DIR/subs.log" 2>&1 \
+          "$DIR/subtitles$ext" ${liftargs[@]+"${liftargs[@]}"} > "$DIR/subs.log" 2>&1 \
           || { logline "retime_subs failed (see subs.log)"; return 2; }
       fi
       sub1_file="$DIR/subtitles$ext"
@@ -395,7 +398,7 @@ run_episode() {
         local tmp2="$DIR/.subtitles2.tmp$sub2_ext"
         rm -f "$tmp2"
         "$PY" "$ROOT/retime_subs.py" "$plan2" "$subs2" "$tmp2" \
-          ${ov2args[@]+"${ov2args[@]}"} > "$DIR/subs2.log" 2>&1 \
+          ${liftargs[@]+"${liftargs[@]}"} ${ov2args[@]+"${ov2args[@]}"} > "$DIR/subs2.log" 2>&1 \
           || { rm -f "$tmp2"; logline "retime_subs failed for subs2 (see subs2.log)"; return 2; }
         mv -- "$tmp2" "$DIR/subtitles2$sub2_ext" \
           || { rm -f "$tmp2"; logline "subs2 write failed"; return 2; }
@@ -692,7 +695,7 @@ for raw in open(sys.argv[1], encoding='utf-8-sig'):
     line = raw.rstrip('\r\n')
     if not line.strip():
         continue
-    cols = (line.split('\t') + [''] * 19)[:19]
+    cols = (line.split('\t') + [''] * 20)[:20]
     out = '\x1f'.join(c.strip() for c in cols) + '\n'
     sys.stdout.buffer.write(out.encode('utf-8'))
 PY
@@ -704,7 +707,7 @@ failed_eps=()
 for row in "${ROWS[@]}"; do
   IFS=$'\x1f' read -r ep target src1 src2 out subs subs_ref sync_args chapters_from \
     subs2 subs2_title audio_order audio_titles cover_from font_dirs subs_title \
-    subs_plan subs_overrides subs2_overrides <<< "$row"
+    subs_plan subs_overrides subs2_overrides subs_lift <<< "$row"
   [[ -z ${ep:-} || $ep == ep || $ep == \#* ]] && continue
   ep=${ep#0}; ep=${ep#0}; [[ -z $ep ]] && ep=0
   if [[ -n $ONLY && -z ${WANT[$ep]:-} ]]; then continue; fi
@@ -718,7 +721,7 @@ for row in "${ROWS[@]}"; do
   run_episode "$(printf '%03d' "$ep")" "$target" "$src1" "$src2" "$out" "$subs" \
     "${subs_ref:-}" "${sync_args:-}" "${chapters_from:-}" "${subs2:-}" "${subs2_title:-}" \
     "${audio_order:-}" "${audio_titles:-}" "${cover_from:-}" "${font_dirs:-}" "${subs_title:-}" \
-    "${subs_plan:-}" "${subs_overrides:-}" "${subs2_overrides:-}"
+    "${subs_plan:-}" "${subs_overrides:-}" "${subs2_overrides:-}" "${subs_lift:-}"
   rc=$?
   set -e
   case $rc in
