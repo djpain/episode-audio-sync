@@ -85,6 +85,37 @@ class MapperTest(unittest.TestCase):
         self.assertAlmostEqual(te, 10.0, places=3)
         self.assertIn('cut', status)
 
+    def test_declared_small_cut_still_clips(self):
+        # A refine "Source-only skip" splice is a real cut even when the gap
+        # is below JITTER_GAP.
+        plan = {'segments': [
+            {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
+             'source_start': 0.0, 'speed': 1.0},
+            {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
+             'source_start': 10.03, 'speed': 1.0},
+        ],
+            'review': [{'start': 9.0, 'end': 11.0, 'splice': 10.0,
+                        'reason': 'Source-only skip; boundary in silence.'}]}
+        m = rs.Mapper(plan)
+        res, why = m.map_interval(9.5, 11.0)
+        ts, te, status = res
+        self.assertAlmostEqual(te, 10.0, places=3)
+        self.assertIn('cut', status)
+
+    def test_source_cuts_entry_marks_cut_even_if_small(self):
+        plan = {'segments': [
+            {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
+             'source_start': 0.0, 'speed': 1.0},
+            {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
+             'source_start': 10.05, 'speed': 1.0},
+        ],
+            'source_cuts': [{'target_time': 10.0, 'removed_seconds': 0.05}]}
+        m = rs.Mapper(plan)
+        res, why = m.map_interval(9.5, 11.0)
+        ts, te, status = res
+        self.assertAlmostEqual(te, 10.0, places=3)
+        self.assertIn('cut', status)
+
     def test_cue_in_removed_gap_is_dropped(self):
         res, why = self.m.map_interval(14.5, 15.5)
         self.assertIsNone(res)

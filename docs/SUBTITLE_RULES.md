@@ -87,8 +87,11 @@ fix that at the source (plan gap, override), not by stretching the cue. A
 proposed longer `end` must not overlap the next dialogue cue.
 
 Small gaps (≤ 0.2 s) between plan segments are refine-fit jitter: a cue that
-crosses one is mapped through both segments and keeps its duration. Only
-bigger gaps count as a removed source cut (`clipped: crosses source cut`).
+crosses one is mapped through both segments and keeps its duration. Bigger
+gaps count as a removed source cut (`clipped: crosses source cut`), and so
+does any boundary the plan declares as a cut (`source_cuts`, or a `review`
+entry with a `splice` and a "Source-only skip" reason), even when the gap is
+small — a real cut under 0.2 s was found in ep4/5 plans that way.
 
 ## Sign timing (`sign_overrides.py`)
 

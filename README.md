@@ -205,7 +205,9 @@ these ways:
 - If a cue is fully inside removed material, the script drops the cue.
 - Gaps of 0.2 s or less between plan segments are treated as refine-fit
   jitter, not removed material: a cue may span them and keeps its duration.
-  Only larger gaps clip (log line `clipped: crosses source cut`).
+  Larger gaps clip (log line `clipped: crosses source cut`), and so does any
+  boundary the plan declares as a cut (`source_cuts`, or a `review` entry
+  with a `splice` and a "Source-only skip" reason) regardless of gap size.
 - Dialogue cues are checked for reading time after mapping. A cue is flagged
   when it is on screen for less than 1.0 s, faster than 20 characters per
   second, or more than 0.15 s shorter than its source (`short`, `fast`,
@@ -546,10 +548,11 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-124 unit tests pass (2026-12-25):
+126 unit tests pass (2026-12-25):
 
-- 33 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
-  joins, cuts, dropped cues, clamping, tiny plan-gap jitter vs real cut, SRT
+- 35 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
+  joins, cuts, dropped cues, clamping, tiny plan-gap jitter vs real cut vs
+  declared cut, SRT
   numbering/renumbering, ASS preservation, `Video File:` header rewrite,
   overrides (timing, `pos`, `nowrap`, BOM/CRLF, repeatable CLI), bottom-text
   top lift (any overlap, positioned lower-half dialogue repositioned, top-half

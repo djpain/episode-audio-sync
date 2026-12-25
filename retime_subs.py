@@ -90,6 +90,27 @@ class Mapper:
                     a, b, sp, t0, t1 = x
                     b = y[0]
                     self.segs[i] = (a, b, sp, t0, t0 + (b - a) / sp)
+        self.cuts = self._declared_cuts(plan)
+
+    @staticmethod
+    def _declared_cuts(plan):
+        """Target times of source cuts the plan declares (any gap size).
+
+        Refine writes ``source_cuts`` and ``review`` entries marked
+        "Source-only skip" with a ``splice`` time.  Such a boundary is a real
+        cut even when the measured gap is smaller than JITTER_GAP.
+        """
+        cuts = []
+        for c in plan.get('source_cuts') or []:
+            if c.get('target_time') is not None:
+                cuts.append(float(c['target_time']))
+        for r in plan.get('review') or []:
+            if r.get('splice') is not None and 'skip' in str(r.get('reason', '')).lower():
+                cuts.append(float(r['splice']))
+        return sorted(cuts)
+
+    def _is_declared_cut(self, target_time):
+        return any(abs(target_time - c) <= 0.05 for c in self.cuts)
 
     def map_point(self, t):
         """Map one source time point to target time. Returns (target, status).
@@ -109,7 +130,8 @@ class Mapper:
         for i in range(len(segs) - 1):
             a, b, sp, t0, t1 = segs[i]
             if b < t < segs[i + 1][0]:
-                if segs[i + 1][0] - b <= JITTER_GAP:
+                if (segs[i + 1][0] - b <= JITTER_GAP
+                        and not self._is_declared_cut(segs[i + 1][3])):
                     return t0 + (t - a) / sp, None
                 return segs[i + 1][3], 'snapped: in removed source material'
         return segs[-1][4], 'clamped: after source range'
@@ -165,6 +187,7 @@ class Mapper:
 
         if j > i:
             gap = any(segs[k][0] > segs[k - 1][1] + JITTER_GAP
+                      or self._is_declared_cut(segs[k][3])
                       for k in range(i + 1, j + 1))
             if gap:
                 te = segs[i][4]
