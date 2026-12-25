@@ -170,5 +170,7 @@ by eye across the whole cue interval, including clipping.
   not wait in a foreground call.
 - In `cmd | tee log`, the shell exit status is `tee`'s, not `cmd`'s.
 - The collision audit is committed as `sign_collisions.py` (audit + `--try-y`,
-  includes the `clipped` edge check). Remaining one-off review helpers are
-  in `~/.hermes/cache/scratch` and are ephemeral.
+  includes the `clipped` edge check). Frame tiling for timing review is
+  `contact_sheet.py` (window mode and `--edge` mode; needs Pillow).
+  Remaining one-off review helpers (per-episode crop sheets) are in
+  `~/.hermes/cache/scratch` and are ephemeral.

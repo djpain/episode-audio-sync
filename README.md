@@ -278,6 +278,22 @@ fix it with a `nowrap` or `pos` override. Confirm every hit by eye and check
 the whole cue interval and clipping, not just the count. See
 `docs/SUBTITLE_RULES.md` for the procedure and the override format.
 
+### Contact sheets for timing review (contact_sheet.py)
+
+`contact_sheet.py` tiles frames' bottom band with the timestamp in each cell;
+use it to check sign/credit edge timing with `visual_check.py` or by eye:
+
+```
+# window scan: one cell per --step seconds (default 0.1)
+contact_sheet.py VIDEO T0 T1 OUT.png [--step 0.1] [--cols 3] [--band 0.4]
+
+# cue edge review: 11 cells around the start and 11 around the end (0.1 s)
+contact_sheet.py VIDEO START END OUT.png --edge [--cols 4]
+```
+
+The crop band is a fraction of frame height (default bottom 0.4) and each
+cell is scaled to `--width 720`. Needs Pillow (same as `visual_check.py`).
+
 ### Fonts
 
 The `subs` stage reads the font families named by each ASS subtitle: the
@@ -502,7 +518,7 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-114 unit tests pass (2026-12-25):
+119 unit tests pass (2026-12-25):
 
 - 21 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
   joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation,
@@ -527,6 +543,8 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 - 17 tests for `sign_collisions.py`: row banding, sample times, collision
   stats (lower half only), edge-clipping flags, cue picking/ambiguity,
   position rewrite incl. CRLF line endings, and PlayResX parsing.
+- 5 tests for `contact_sheet.py`: window time stepping, edge-review time
+  pairs, and argument validation.
 
 `tests/make_smoke_slice.sh` builds short slices from three files for a smoke
 test. On the test slice, all stages passed. The output had 6 streams: 1 video
