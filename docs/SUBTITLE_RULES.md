@@ -53,6 +53,12 @@ Each entry in an overrides JSON list:
   `"x,y"`) sets placement. `pos` removes an existing `\pos`/`\move` and
   prepends `{\pos(x,y)}`; it keeps `\an` / legacy `\a` alignment so the
   anchor meaning of y (top / middle / bottom edge) stays as the cue had it.
+- A `def2` (dialogue) entry with `pos` is allowed: under the opt 3 policy
+  (dialogue stays at the bottom, Layer raised above bottom text) it is the
+  fix for a dialogue cue that is still unreadable inside a sign card.
+  Only one entry may match a given cue (`apply_overrides` stops at the first
+  match): merge `pos` into the cue's existing timing entry instead of adding
+  a second one for the same `old_start`.
 - Optional `nowrap: true` prepends `{\q2}` (and removes any existing `\qN`):
   libass breaks lines only at explicit `\N`, so a long one-line sign no longer
   wraps at the style margins into a second line that can fall off the bottom

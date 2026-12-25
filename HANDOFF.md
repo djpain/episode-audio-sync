@@ -199,6 +199,18 @@ User preferences (seen so far, applies to every episode):
   `local/make_ed_overrides.py` (the ep003-specific script used for the fixes).
 - `local/`, `work/` and `.venv-whisper/` are gitignored: another AI must look
   at the files on disk, not the repository, for real names and paths.
+- **Subtitle placement policy (2026-12-25, reviewer feedback; from ep1,
+  applies to all episodes)**: covering the hardcoded text is wanted, so the
+  dialogue lift is OFF for every episode — `subs_lift=0` (20th manifest
+  column) -> `retime_subs.py --no-lift`, which calls
+  `raise_dialogue_layer` (every `def2` cue overlapping lower-half
+  non-dialogue text gets Layer = max(other Layers)+1; only the Layer field
+  changes). Sign cards keep their source `pos` (no `mactitle` `pos`
+  overrides); `coll>0` burn-in hits are expected, `clipped=yes` must still be
+  0. Dialogue-overlap is checked with `sign_collisions.py
+  --dialogue-overlap`; a dialogue cue still unreadable inside a card gets a
+  per-cue `def2` `pos` override (ep1: sub1 420.11 -> [720,760]). A hand-built
+  `def2` pos override may cross burned-in captions.
 - ep1 (2026-12-25, OPT 3 + Layer raise + sub1 7:00 pos): after reviewer
   feedback the group wants hardcoded title text covered, so ep1 runs with
   the lift OFF (`subs_lift=0` in `local/ep001.tsv` ->
