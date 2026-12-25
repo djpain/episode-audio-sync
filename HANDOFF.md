@@ -199,15 +199,21 @@ User preferences (seen so far, applies to every episode):
   `local/make_ed_overrides.py` (the ep003-specific script used for the fixes).
 - `local/`, `work/` and `.venv-whisper/` are gitignored: another AI must look
   at the files on disk, not the repository, for real names and paths.
-- ep1 (2026-12-25, OPT 3): after reviewer feedback the group wants
-  hardcoded title text covered, so ep1 runs with the lift OFF
+- ep1 (2026-12-25, OPT 3 + Layer raise): after reviewer feedback the
+  group wants hardcoded title text covered, so ep1 runs with the lift OFF
   (`subs_lift=0` in `local/ep001.tsv` -> `retime_subs.py --no-lift`) and the
   six sign `pos` overrides removed: yellow dialogue stays at source
-  placement, white title cards sit back over the burned captions. Timing
+  placement, white title cards sit back over the burned captions. With
+  `--no-lift`, `raise_dialogue_layer` puts every overlapping dialogue cue
+  one Layer above the bottom text (27 sub1 / 26 sub2, Layer field only). Timing
   overrides and the Sample Name `nowrap` (7:00) kept. Remuxed and
-  verified (t5/t6 cue-equal, streamhash identical to `.prev`, 0 clipped).
-  Backups: `.prev`, `.synced.old01.ass`, override `*.bak-pos`, tsv `.bak19`.
-  Previews: `DATA/style_preview/ep1/`.
+  verified (t5/t6 cue-equal, streamhash identical to `.prev2`, 0 clipped).
+  One known bad spot: sub1 7:00.75 (3-line def2 cue inside the Sample Name card);
+  `pos [720, 760]` proposed, awaiting the user's OK.
+  Backups: `.prev`, `.prev2`, `.synced.old01/old02.ass`, override
+  `*.bak-pos`, tsv `.bak19`.
+  Reviews: `DATA/dialogue_overlap_review/ep1/`,
+  `DATA/style_preview/ep1/`.
   ep5 (2026-12-25) is on the new lift rule + jitter-gap clip fix (18
   tight-but-clear hits, 0 clipped); approved by the user. ep2–4 (2026-12-25)
   are on the new lift rule, the declared-cut fix and the per-track burn-in
