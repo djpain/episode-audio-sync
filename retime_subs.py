@@ -25,6 +25,7 @@ POSITION_TAG = re.compile(r'\\(?:an[1-9]|a[1-9]|pos\s*\(|move\s*\()')
 POS_TAG = re.compile(r'\\(?:pos|move)\(([^)]*)\)')
 AN_TAG = re.compile(r'\\an([1-9])')
 A_TAG = re.compile(r'\\a(\d+)')
+STRIP_POS_TAG = re.compile(r'\\(?:pos\s*\([^)]*\)|move\s*\([^)]*\)|an[1-9]|a(?=\d)\d+)')
 
 
 def parse_clock(s):
@@ -308,14 +309,17 @@ def apply_overrides(text, overrides):
 
 
 def lift_dialogue_over_signs(text):
-    """Move unpositioned dialogue to the top when any bottom text overlaps it.
+    """Move dialogue to the top when any bottom text overlaps it.
 
     ASS/SSA only. Dialogue is the ``def2`` style. Bottom text is every other
     cue that renders in the lower half of the frame: an explicit ``\\pos`` or
     ``\\move`` y at or below half of PlayResY, an inline bottom alignment
     (``\\an1-\\an3`` or legacy ``\\a1-\\a3``), or the style Alignment 1-3.
-    Dialogue cues that already use a position/alignment tag (``\\an``, legacy
-    ``\\a``, ``\\pos`` or ``\\move``) keep their placement. Any positive
+    Unpositioned dialogue gets ``{\\an8}`` prepended. Dialogue that already
+    carries a position/alignment tag is only touched when it renders in the
+    lower half: its ``\\pos``/``\\move``/``\\an``/legacy ``\\a`` tags are
+    stripped (keeping every other override) and ``{\\an8}`` is prepended.
+    Dialogue placed in the upper half keeps its placement. Any positive
     overlap (not just touching endpoints) lifts the whole cue.
     """
     lines = text.splitlines(keepends=True)
@@ -392,13 +396,22 @@ def lift_dialogue_over_signs(text):
     def plain(t):
         return re.sub(r'\{[^}]*\}', '', t).replace('\\N', ' ').strip()
 
+    def strip_position(t):
+        def repl(m):
+            inner = STRIP_POS_TAG.sub('', m.group(1))
+            return '{' + inner + '}' if inner.strip() else ''
+        return re.sub(r'\{([^}]*)\}', repl, t)
+
     bottom = [c for c in cues if c['style'] not in DIALOGUE_STYLES and is_bottom(c)]
     top = [c for c in cues if c['style'] not in DIALOGUE_STYLES and not is_bottom(c)]
     lifted = []
     if bottom and fields:
         ti = fields.index('text')
         for ci, c in enumerate(cues, 1):
-            if c['style'] not in DIALOGUE_STYLES or POSITION_TAG.search(c['text']):
+            if c['style'] not in DIALOGUE_STYLES:
+                continue
+            pos_tag = POSITION_TAG.search(c['text'])
+            if pos_tag and not is_bottom(c):
                 continue
             best = 0.0
             hit = None
@@ -414,11 +427,19 @@ def lift_dialogue_over_signs(text):
                 ov = min(c['end'], t['end']) - max(c['start'], t['start'])
                 if ov > 0 and (top_hit is None or ov > top_hit[0]):
                     top_hit = (ov, t)
-            c['parts'][ti] = '{\\an8}' + c['parts'][ti]
+            if pos_tag:
+                new_text = '{\\an8}' + strip_position(c['parts'][ti])
+                for mf in ('marginl', 'marginr', 'marginv'):
+                    if mf in fields:
+                        c['parts'][fields.index(mf)] = '0'
+            else:
+                new_text = '{\\an8}' + c['parts'][ti]
+            c['parts'][ti] = new_text
             c['lifted'] = True
             lifted.append(dict(
                 cue=ci, start=c['start'], end=c['end'], overlap=best, text=plain(c['text']),
                 trigger_style=hit['style'], trigger_text=plain(hit['text']),
+                repositioned=bool(pos_tag), old_tag=(pos_tag.group(0) if pos_tag else ''),
                 top_collision=(plain(top_hit[1]['text']) if top_hit else '')))
     if not lifted:
         return text, []
@@ -524,6 +545,8 @@ def main():
         print(f"  cue {m['cue']} {m['start']:.2f}-{m['end']:.2f}s "
               f"overlap {m['overlap']:.2f}s [{m.get('trigger_style', '')}] "
               f"{m.get('trigger_text', '')[:48]}: {m['text'][:80]}")
+        if m.get('repositioned'):
+            print(f"    repositioned (stripped {m.get('old_tag', '')})")
         if m.get('top_collision'):
             print(f"    also overlaps top text: {m['top_collision'][:80]}")
     for r in report:

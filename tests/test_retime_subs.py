@@ -286,12 +286,16 @@ class LiftOverlapTest(unittest.TestCase):
         'Dialogue: 0,0:00:40.50,0:00:41.50,def2,,0,0,0,,Under top caption\r\n'
         'Dialogue: 0,0:00:50.00,0:00:52.00,mactitle,,0,0,0,,{\\an8}Inline top card\r\n'
         'Dialogue: 0,0:00:50.50,0:00:51.50,def2,,0,0,0,,Under inline top\r\n'
+        'Dialogue: 0,0:00:60.00,0:00:62.00,mactitle,,0,0,0,,{\\pos(720,978.75)}Lower card\r\n'
+        'Dialogue: 0,0:00:60.50,0:00:61.50,def2,,0,0,0,,{\\a6\\pos(720,832.5)\\c&HFFFFFF&}Low placed\r\n'
+        'Dialogue: 0,0:00:63.00,0:00:64.00,def2,,0,0,0,,{\\a6\\pos(720,900)}Lonely low\r\n'
     )
 
     def test_lifts_unpositioned_dialogue_on_any_bottom_overlap(self):
         out, lifted = rs.lift_dialogue_over_signs(self.ASS)
         self.assertEqual([m['text'] for m in lifted],
-                         ['Boundary line', 'Short graze', 'Tagged line', 'Over credit'])
+                         ['Boundary line', 'Short graze', 'Tagged line', 'Over credit',
+                          'Low placed'])
         self.assertIn('0,0:00:11.70,0:00:12.50,def2,,0,0,0,,{\\an8}Boundary line', out)
         self.assertIn('0,0:00:11.50,0:00:12.50,def2,,0,0,0,,{\\an8}{\\c&HFFFF80&}Tagged line', out)
         self.assertIn('0,0:00:11.85,0:00:12.50,def2,,0,0,0,,{\\an8}Short graze', out)
@@ -302,6 +306,11 @@ class LiftOverlapTest(unittest.TestCase):
         self.assertIn('0,0:00:40.50,0:00:41.50,def2,,0,0,0,,Under top caption', out)
         self.assertIn('0,0:00:50.50,0:00:51.50,def2,,0,0,0,,Under inline top', out)
         self.assertIn('0,0:00:10.00,0:00:12.00,mactitle,,0,0,0,,{\\pos(720,978.75)}Name Card', out)
+        self.assertIn('0,0:00:60.50,0:00:61.50,def2,,0,0,0,,{\\an8}{\\c&HFFFFFF&}Low placed', out)
+        self.assertIn('0,0:00:63.00,0:00:64.00,def2,,0,0,0,,{\\a6\\pos(720,900)}Lonely low', out)
+        placed = [m for m in lifted if m['text'] == 'Low placed'][0]
+        self.assertTrue(placed['repositioned'])
+        self.assertEqual(placed['old_tag'], '\\a6')
 
     def test_no_mutation_when_nothing_to_lift(self):
         text = 'no signs here'
@@ -318,7 +327,7 @@ class LiftOverlapTest(unittest.TestCase):
     def test_convert_applies_lift_by_default(self):
         data, _, lifted = rs.convert(self.ASS.encode(), '.ass', self.m,
                                      return_lifted=True)
-        self.assertEqual(len(lifted), 4)
+        self.assertEqual(len(lifted), 5)
         self.assertIn(b'{\\an8}Boundary line', data)
 
 
