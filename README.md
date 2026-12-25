@@ -386,16 +386,22 @@ file.
 `retime_subs.py` accepts `--overrides FILE.json` (repeatable; several files
 are applied in order) to patch single cues after the plan is applied. Each
 entry has a `style`, a `text` substring of the cue, the post-plan `old_start`
-and optional `start` / `end`:
+and optional `start` / `end` / `pos`:
 
 ```
 {"style": "def2", "text": "Planet Example", "old_start": 22.07,
  "start": 18.58, "end": 22.47}
+{"style": "mactitle", "text": "Planet Example", "old_start": 297.23,
+ "pos": [720, 1060]}
 ```
 
 Every entry must match exactly one cue, or the run fails. Only the ASS timings
 change; text, styles, BOM and line endings stay the same. `old_start` is in
-the post-plan timeline, so an overrides file belongs to its plan.
+the post-plan timeline, so an overrides file belongs to its plan. `pos`
+(`[x,y]` or `"x,y"`) forces the cue's anchor: existing `\pos`/`\move`/`\an`/
+legacy `\a` tags are stripped (other overrides kept) and `{\pos(x,y)}` is
+prepended. It is used to keep a sign off text burned into the picture, which
+has no ASS cue and cannot be detected from the subtitle file alone.
 
 ### Song lyric overrides (song_overrides.py)
 

@@ -187,6 +187,28 @@ class OverridesTest(unittest.TestCase):
         self.assertIn('Dialogue: 0,0:00:00.50,0:00:02.50,def2,,0,0,0,,Hello there', out)
         self.assertIn('Dialogue: 0,0:00:03.00,0:00:04.00,def2,,0,0,0,,Second line', out)
 
+    def test_override_pos_replaces_position_and_keeps_other_tags(self):
+        text = ('[Events]\n'
+                'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+                'Dialogue: 0,0:00:01.00,0:00:02.00,mactitle,,0,0,0,,'
+                '{\\a6\\fscx62.75\\pos(720,978.75)\\c&HFFFFFF&}Name Card\n')
+        ov = [{'style': 'mactitle', 'text': 'Name Card', 'old_start': 1.0, 'pos': [720, 1060]}]
+        out = rs.apply_overrides(text, ov)
+        self.assertIn('{\\pos(720,1060)}{\\fscx62.75\\c&HFFFFFF&}Name Card', out)
+        self.assertNotIn('978.75', out)
+        self.assertNotIn('\\a6', out)
+
+    def test_override_pos_inserted_when_missing_and_accepts_string(self):
+        text = ('[Events]\n'
+                'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+                'Dialogue: 0,0:00:01.00,0:00:02.00,mactitle,,0,0,0,,'
+                '{\\c&HFFFFFF&}Planet Example\n')
+        ov = [{'style': 'mactitle', 'text': 'Planet Example', 'old_start': 1.0,
+               'start': 0.95, 'end': 2.05, 'pos': '720,1060'}]
+        out = rs.apply_overrides(text, ov)
+        self.assertIn('Dialogue: 0,0:00:00.95,0:00:02.05,mactitle,,0,0,0,,'
+                      '{\\pos(720,1060)}{\\c&HFFFFFF&}Planet Example', out)
+
     def test_override_must_match_exactly_one_cue(self):
         text = self.ASS.decode('utf-8-sig')
         with self.assertRaisesRegex(ValueError, 'matched 0'):

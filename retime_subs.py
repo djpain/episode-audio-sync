@@ -270,6 +270,24 @@ def retime_ass(text, mapper):
     return ''.join(out), report
 
 
+def strip_position_tags(text):
+    """Remove \\pos/\\move/\\an/legacy \\a tags from override blocks, drop empty blocks."""
+    def repl(m):
+        inner = STRIP_POS_TAG.sub('', m.group(1))
+        return '{' + inner + '}' if inner.strip() else ''
+    return re.sub(r'\{([^}]*)\}', repl, text)
+
+
+def set_position(text, pos):
+    """Force a cue's text anchor to pos ('x,y' or [x, y]), keeping other overrides."""
+    if isinstance(pos, str):
+        x, y = [float(v) for v in pos.split(',')]
+    else:
+        x, y = float(pos[0]), float(pos[1])
+    order = '\\pos(%g,%g)' % (x, y)
+    return '{' + order + '}' + strip_position_tags(text)
+
+
 def apply_overrides(text, overrides):
     """Apply manual timing overrides to retimed ASS/SSA text.
 
@@ -298,6 +316,8 @@ def apply_overrides(text, overrides):
                         f[1] = ass_time(float(ov['start']))
                     if 'end' in ov:
                         f[2] = ass_time(float(ov['end']))
+                    if 'pos' in ov:
+                        f[9] = set_position(f[9], ov['pos'])
                     hits[i] += 1
                     line = 'Dialogue:' + ','.join(f)
                     break
@@ -396,12 +416,6 @@ def lift_dialogue_over_signs(text):
     def plain(t):
         return re.sub(r'\{[^}]*\}', '', t).replace('\\N', ' ').strip()
 
-    def strip_position(t):
-        def repl(m):
-            inner = STRIP_POS_TAG.sub('', m.group(1))
-            return '{' + inner + '}' if inner.strip() else ''
-        return re.sub(r'\{([^}]*)\}', repl, t)
-
     bottom = [c for c in cues if c['style'] not in DIALOGUE_STYLES and is_bottom(c)]
     top = [c for c in cues if c['style'] not in DIALOGUE_STYLES and not is_bottom(c)]
     lifted = []
@@ -428,7 +442,7 @@ def lift_dialogue_over_signs(text):
                 if ov > 0 and (top_hit is None or ov > top_hit[0]):
                     top_hit = (ov, t)
             if pos_tag:
-                new_text = '{\\an8}' + strip_position(c['parts'][ti])
+                new_text = '{\\an8}' + strip_position_tags(c['parts'][ti])
                 for mf in ('marginl', 'marginr', 'marginv'):
                     if mf in fields:
                         c['parts'][fields.index(mf)] = '0'
