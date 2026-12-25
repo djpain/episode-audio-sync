@@ -120,12 +120,16 @@ User preferences (seen so far, applies to every episode):
   `{"style": "def2", "text": "Planet Example", "old_start": 22.07, "start": 18.58, "end": 22.47}`.
   Each entry must match exactly one cue. `old_start` is the post-plan time.
   Never hand-edit the synced `.ass` for timing; use overrides.
-- After the plan and all `--overrides`, `retime_subs.py` prepends `{\an8}` to
-  any unpositioned `def2` dialogue cue that overlaps a `mactitle` sign for at
-  least 0.3 s. This moves dialogue to the top while the sign is visible.
-  Cues already using `\an`, legacy `\a`, `\pos(` or `\move(` are left alone,
-  and sign cues are never retagged. The 0.3 s floor avoids a brief top
-  flicker from edge grazes (ep4/ep5 sub-0.3 s overlaps stay bottom).
+- After the plan and all `--overrides`, `retime_subs.py` lifts `def2` dialogue
+  to the top when it overlaps **any** non-dialogue cue drawn in the lower half
+  of the frame (`\pos`/`\move` y >= half of PlayResY, inline `\an1-3` /
+  legacy `\a1-3`, or a bottom-aligned style). Any positive overlap counts;
+  touching endpoints do not. Unpositioned dialogue gets `{\an8}` prepended.
+  Positioned dialogue in the lower half has its position tags stripped, its
+  margins zeroed and `{\an8}` added; upper-half positioned dialogue is left
+  alone. Trigger cues themselves are never changed. The log flags
+  `repositioned (...)` and `also overlaps top text: ...`. Full rules:
+  `docs/SUBTITLE_RULES.md`.
 - `--video-file NAME` rewrites the ASS `Audio File:` / `Video File:` header
   lines (any non-events section) to `NAME` while preserving BOM/CRLF. The
   pipeline's `subs2` check requires the `Video File:` basename to equal the
@@ -195,10 +199,8 @@ User preferences (seen so far, applies to every episode):
   `local/make_ed_overrides.py` (the ep003-specific script used for the fixes).
 - `local/`, `work/` and `.venv-whisper/` are gitignored: another AI must look
   at the files on disk, not the repository, for real names and paths.
-- ep003 opening sign cues were fixed and the backup was removed after
-  approval. The automatic top-lift on ep005 was reverted at the user's
-  request: the sub2 cue at 7:25.98 stays at the bottom, and the ep005 mux
-  matches the pre-lift stream hashes. Regenerating ep005 subs with
-  `retime_subs.py` would reapply the lift while auto-lift remains the default.
-  The ep001–ep004 audit found 0 unpositioned `mactitle` overlaps >=0.3 s
-  (existing cues already carry explicit placement).
+- ep1 (2026-12-25) is on the new lift rule plus six `pos` overrides for signs
+  that covered burned-in picture text (six cards,
+  one of them twice); awaiting user review of `DATA/sign_pos_review/ep1/`.
+  ep2–ep5 still use the old lift rule and have had no burn-in audit.
+  Per-episode state: `DATA/PROJECT_RULES.md`.

@@ -6,6 +6,8 @@ copies the target video and keeps it unchanged.
 
 See `HANDOFF.md` for operator notes: environments, which stage markers to
 clear for a partial rerun, subtitle-fitting limits and current episode state.
+See `docs/SUBTITLE_RULES.md` for the subtitle rules that apply across episodes
+(override schema, sign timing, dialogue lift, burn-in text placement).
 
 ## How it works
 
@@ -471,10 +473,11 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 
 66 unit tests pass (2026-12-23):
 
-- 18 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
+- 20 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
   joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation,
-  sign-overlap top lift (threshold, existing positioning, untouched signs,
-  SRT skip), repeated CLI overrides, CLI round trip and unsupported format,
+  bottom-text top lift (any overlap, positioned lower-half dialogue
+  repositioned, top-half untouched, SRT skip), overrides incl. `pos` handling,
+  repeated CLI overrides, CLI round trip and unsupported format,
   plus small and large source overlaps.
 - 3 tests for `refine_plan.py`: constant lag, speed drift and step split.
 - 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
