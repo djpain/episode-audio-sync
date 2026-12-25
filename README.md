@@ -252,6 +252,29 @@ files and apply override files itself:
   or removing an override is not detected by the timestamp check; in that
   case remove the markers by hand.
 
+### Burned-in picture text (sign_collisions.py)
+
+Text burned into the picture has no ASS cue, so neither the lift rule nor the
+timing rules see it. `sign_collisions.py` screens a style's cues for overlap
+with near-white lower-half picture pixels and tests new y values for a `pos`
+override:
+
+```
+~/src/AutoSync/AutoSync/.venv/bin/python sign_collisions.py VIDEO ASS \
+    --fonts work/epNNN/fonts [--json OUT] [--crops DIR]
+
+~/src/AutoSync/AutoSync/.venv/bin/python sign_collisions.py VIDEO ASS \
+    --fonts work/epNNN/fonts --cue "Planet Example" --at 299 --try-y 1050,1060,1072
+```
+
+Each cue is rendered without and with the subtitles at up to three points
+(start+0.3, mid, end-0.3) and the maximum collision count is reported. The
+mask covers the whole overlay visible at that time (dialogue and other cues
+included). It is a screen, not a text detector: bright artwork gives false
+hits and dim or coloured text can be missed. Confirm every hit by eye and
+check the whole cue interval and clipping, not just the count. See
+`docs/SUBTITLE_RULES.md` for the procedure and the `pos` override format.
+
 ### Fonts
 
 The `subs` stage reads the font families named by each ASS subtitle: the
@@ -471,7 +494,7 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
 ```
 
-66 unit tests pass (2026-12-23):
+110 unit tests pass (2026-12-25):
 
 - 20 tests for `retime_subs.py`: mapping inside a segment, speed, continuous
   joins, cuts, dropped cues, clamping, SRT numbering, ASS preservation,
@@ -493,6 +516,9 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
   container whose samples are only 16-bit aligned), a lossy AAC source that
   stays 16 despite a full-precision extract, a 24-bit target forcing 24-bit,
   and an undecodable file failing.
+- 14 tests for `sign_collisions.py`: row banding, sample times, collision
+  stats (lower half only), cue picking/ambiguity, position rewrite incl. CRLF
+  line endings, and PlayResX parsing.
 
 `tests/make_smoke_slice.sh` builds short slices from three files for a smoke
 test. On the test slice, all stages passed. The output had 6 streams: 1 video

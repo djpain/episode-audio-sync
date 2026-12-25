@@ -99,22 +99,37 @@ Runs automatically after overrides on ASS/SSA files.
 ## Burned-in picture text (`pos` overrides)
 
 Text baked into the video has no ASS cue, so the lift rule cannot see it; a
-sign can sit on top of it. Fix per sign with a `pos` override, chosen by
-measurement:
+sign can sit on top of it. `sign_collisions.py` screens for that and finds a
+new y:
 
-1. For each candidate sign cue, render the frame at cue midpoint without
-   subtitles and with the current synced subtitles.
-2. Subtitle mask = pixels where the two frames differ (per-channel sum > 60).
-   Subtitle rows = rows with > ~20 mask pixels.
-3. Burned-in candidate = near-white pixels (all channels > 195) in the lower
-   half of the plain frame. Intersection with the subtitle mask is a hit.
-4. **Vision-confirm every hit.** Bright artwork (hair, uniforms, tablecloths,
-   stars) produces hits too; only hide caption text is a real collision.
-5. Pick a new y by rendering test values and measuring the collision count
-   until it is zero. Prefer below the burned caption (gap of a few px); if
-   there is no room (subtitle bottom would pass ~1075 of 1080), place above
-   the caption's top row. Keep ≥ ~8 px from the frame edge.
-6. Add `"pos": [x, y]` to the sign's override entry and rebuild. Produce a
+```
+# audit every cue of a style
+~/src/AutoSync/AutoSync/.venv/bin/python sign_collisions.py VIDEO ASS \
+    --fonts FONTS_DIR [--json OUT] [--crops DIR]
+
+# test candidate y values for one cue (pick by text and/or --at time)
+~/src/AutoSync/AutoSync/.venv/bin/python sign_collisions.py VIDEO ASS \
+    --fonts FONTS_DIR --cue "Planet Example" --at 299 --try-y 1050,1060,1072
+```
+
+It renders each cue at up to three points (start+0.3, mid, end-0.3) without
+and with the subtitles: subtitle mask = pixels where the frames differ
+(per-channel sum > 60); burned-in candidates = near-white pixels (all channels
+> 195) in the lower half of the plain frame; the intersection is the collision
+count. The mask is the whole overlay visible at that timestamp (dialogue and
+other cues included), and the sampling is a heuristic: bright artwork (hair,
+uniforms, tablecloths, stars) produces hits too, dim or coloured burned-in
+text can be missed, and a zero count is a hint, not proof. Confirm every hit
+by eye across the whole cue interval, including clipping.
+
+1. Run the audit and collect the cues with `coll > 0` (`--crops DIR` writes
+   plain|subtitled bottom-band strips for them).
+2. **Vision-confirm every hit.** Only hidden caption text is a real collision.
+3. Use `--try-y y1,y2,...` (`--cue`/`--at` must select exactly one cue; `--x`
+   defaults to PlayResX / 2) to find a y with collision 0. Prefer below the
+   burned caption (gap of a few px); if there is no room below, place above
+   the caption's top row. Keep a small margin from the frame edge.
+4. Add `"pos": [x, y]` to the sign's override entry and rebuild. Produce a
    before/after crop sheet for the user to check.
 
 ## Backups and rollback
@@ -127,12 +142,12 @@ measurement:
 
 ## Tooling notes
 
-- Scripts that need numpy/scipy/PIL run with the AutoSync Python
-  (`~/src/AutoSync/AutoSync/.venv/bin/python`); pillow is installed there.
+- Scripts that need numpy/scipy run with the AutoSync Python
+  (`~/src/AutoSync/AutoSync/.venv/bin/python`).
 - Unit tests: `~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests`.
 - Long jobs (streamhash over a 3 GB file, remux) run in the background; do
   not wait in a foreground call.
 - In `cmd | tee log`, the shell exit status is `tee`'s, not `cmd`'s.
-- The ad-hoc audit/review helper scripts used on this project live in
-  `~/.hermes/cache/scratch` (they are ephemeral) — rebuild them from the
-  procedures above if missing.
+- The collision audit is committed as `sign_collisions.py` (audit + `--try-y`).
+  Remaining one-off review helpers (per-episode crop sheets) are in
+  `~/.hermes/cache/scratch` and are ephemeral.
