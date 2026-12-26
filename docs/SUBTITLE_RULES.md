@@ -134,6 +134,17 @@ this removes libass's same-layer collision stacking for those cues, so check
 the rendered result; it also cannot make a full line that sits inside a big
 card readable (see `sign_collisions.py --dialogue-overlap`).
 
+## Visual-merge rule (standing, 2026-12-26)
+
+If rendered subtitle text visually merges - dialogue ink touching or
+interleaving with a sign/card or another text cue - fix it without waiting for
+per-cue approval and report the fixed timestamps. Fix = per-cue `def2` `pos`
+override that moves the dialogue block just above the other text (find the
+lowest y whose rendered mask does not intersect the other text's mask).
+Then rebuild, re-run `--dialogue-overlap` (expect 0 mask intersections) and
+tell the user which timestamps to check. Other override kinds (sign timing,
+nowrap) still need confirmation.
+
 ## Dialogue-overlap scan (`sign_collisions.py --dialogue-overlap`)
 
 Finds dialogue that shares screen pixels with another subtitle cue (e.g. a
