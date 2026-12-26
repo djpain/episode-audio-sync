@@ -136,14 +136,18 @@ card readable (see `sign_collisions.py --dialogue-overlap`).
 
 ## Visual-merge rule (standing, 2026-12-26)
 
-If rendered subtitle text visually merges - dialogue ink touching or
-interleaving with a sign/card or another text cue - fix it without waiting for
-per-cue approval and report the fixed timestamps. Fix = per-cue `def2` `pos`
-override that moves the dialogue block just above the other text (find the
-lowest y whose rendered mask does not intersect the other text's mask).
-Then rebuild, re-run `--dialogue-overlap` (expect 0 mask intersections) and
-tell the user which timestamps to check. Other override kinds (sign timing,
-nowrap) still need confirmation.
+A merge = dialogue ink touching another **subtitle cue's** ink (a sign/card
+`mactitle`, `smallfont` or any other ASS cue), measured by
+`sign_collisions.py --dialogue-overlap` (`overlap > 0`). Text burned into the
+video is part of the plain frame and is NOT a merge - covering it is intended
+(reviewer request). Fix a merge without waiting for per-cue approval and report the
+fixed timestamps. Fix = per-cue `def2` `pos` override that moves the dialogue
+block just above the other subtitle cue (find the lowest y whose rendered
+dialogue mask does not intersect the other-cue mask). Then rebuild, re-run
+`--dialogue-overlap` (expect 0 mask intersections) and tell the user which
+timestamps to check. Other override kinds (sign timing, nowrap) still need
+confirmation. When vision-reviewing, ignore anything present in the plain
+panel and ask only about the added subtitle cues.
 
 ## Dialogue-overlap scan (`sign_collisions.py --dialogue-overlap`)
 

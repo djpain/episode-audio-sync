@@ -241,11 +241,15 @@ User preferences (seen so far, applies to every episode):
   `subs_lift=0` per-episode lift switch (commit `c030198`, 137 tests).
   ep1/ep5 old backups + review dirs were removed 2026-12-25 at the user's
   request. Per-episode state: `DATA/PROJECT_RULES.md`.
-- **Visual-merge rule (2026-12-26, standing)**: a dialogue cue whose rendered
-  ink overlaps a sign/card text is moved just above the card with a per-cue
-  `def2` `pos` override (lowest y with 0 overlap), rebuilt and reported for
-  testing - no per-cue confirmation needed for this fix (sign timing /
-  nowrap still need it). Applied to EVERY `overlap > 0` row of both tracks in
+- **Visual-merge rule (2026-12-26, standing)**: a merge = dialogue ink
+  touching another *subtitle cue's* ink (the `mactitle`/`smallfont` lines or
+  any other ASS cue), as measured by `sign_collisions.py --dialogue-overlap`
+  (`overlap > 0`); text burned into the video is part of the plain frame and
+  is ignored (covering it is intended, reviewer request). A merged cue is moved just
+  above the other cue with a per-cue `def2` `pos` override (lowest y with 0
+  overlap), rebuilt and reported for testing - no per-cue confirmation needed
+  for this fix (sign timing / nowrap still need it). Vision review must
+  ignore anything present in the plain panel. Applied to EVERY `overlap > 0` row of both tracks in
   all five episodes: ep1 sub1 12 / sub2 17, ep2 sub1 9 / sub2 12, ep3 sub1 5 / sub2 8,
   ep4 sub1 7 / sub2 8 (incl. sub2 105.51 `[720,820]` and the 3:36.9 cue pair
   `[713,959]`/`[720,971]`), ep5 sub1 12 / sub2 14. All five remuxed 2026-12-26
@@ -256,7 +260,8 @@ User preferences (seen so far, applies to every episode):
   override JSONs `.bak-merge`. Ep2 and ep5 were approved on the old lift-rule
   builds before this change (those are the backups now). Tables of fixed
   cues: `DATA/PROJECT_RULES.md` ("Visual-merge fixes
-  2026-12-26").
+  2026-12-26"). The `dialogue_overlap_review/epN/after_fix/` renders
+  show yellow dialogue over burned-in titles; that is intended.
 - **Opt 3 rollout 2026-12-25 (docs recorded)**: ep1 shipped with opt 3 + Layer
   raise + sub1 7:00.11 `pos [720,760]` (verified from the muxed t5 `ffcfdc92…`,
   which contains `{\pos(720,760)}{\a6}We've received reports`). ep2–5
