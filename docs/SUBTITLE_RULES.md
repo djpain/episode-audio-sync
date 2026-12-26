@@ -159,8 +159,9 @@ group) gets `{\alpha&HFF&}` prepended, so the real stacked layout is
 measured. `overlap` = dilated-mask intersection (2 px); `occluded` = pixels
 of the dialogue mask where the full render looks more like the other-only
 render than the dialogue-only render (0 once the dialogue's Layer is above
-the card). `--crops DIR` writes side-by-side crops for every hit; treat hits
-as candidates and confirm readability with vision (vision wins).
+the card). `--crops DIR` writes side-by-side crops for every hit; every hit
+is a merge under the visual-merge rule above - fix it with a `def2` `pos`
+override; no vision triage (superseded 2026-12-26).
 
 - Dialogue = the `def2` style. Everything else is "bottom text" only when it
   renders in the lower half: `\pos`/`\move` y at or below half of `PlayResY`,
