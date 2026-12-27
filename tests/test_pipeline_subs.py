@@ -33,6 +33,11 @@ Dialogue: 0,0:00:05.00,0:00:06.00,def2,,0,0,0,,Hello
 Dialogue: 0,0:00:15.00,0:00:16.00,def2,,0,0,0,,World
 """
 
+# A source-timeline raw file: its Video File header names the subber's own cut.
+ASS_VF = ASS.replace('[V4+ Styles]',
+                     '[Aegisub Project Garbage]\n'
+                     'Video File: other project.mkv\n\n[V4+ Styles]')
+
 PLAN = {'segments': [
     {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
      'source_start': 4.0, 'speed': 1.0},
@@ -132,6 +137,26 @@ class SubsStageTest(unittest.TestCase):
                       text2)
         self.assertIn('Dialogue: 0,0:00:11.00,0:00:12.00,def2,,0,0,0,,World',
                       text2)
+
+    def test_retimed_subs2_source_video_header_is_not_checked(self):
+        # Both ep6 raw ASS files carry a foreign Video File header. A subs2
+        # retimed through the plan is timed to the target by construction, so
+        # the header must not trip needs_review.
+        self.raw2.write_text(ASS_VF, encoding='utf-8')
+        self.write_manifest(subs=str(self.raw1), subs2=str(self.raw2),
+                            subs_plan=str(self.plan))
+        cp = self.run_subs()
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        self.assertTrue((self.ep / 'subtitles2.ass').exists())
+        self.assertFalse((self.ep / 'needs_review').exists())
+
+    def test_copied_subs2_foreign_video_header_needs_review(self):
+        self.raw2.write_text(ASS_VF, encoding='utf-8')
+        self.write_manifest(ncols=16, subs2=str(self.raw2))
+        cp = self.run_subs()
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn('subs2 timing header', cp.stdout + cp.stderr)
+        self.assertTrue((self.ep / 'needs_review').exists())
 
     def test_overrides_without_plan_use_ref_plan(self):
         self.ep.joinpath('fix_src1').mkdir()

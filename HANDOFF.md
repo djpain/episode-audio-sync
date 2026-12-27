@@ -200,8 +200,10 @@ User preferences (seen so far, applies to every episode):
   overwrite the passing plan without a reason.
 - `verify_sync.py` uses these thresholds: median |lag| <= 5 ms, p95 <= 20 ms,
   max <= 60 ms, >= 50% reliable windows and >= 30 windows. Do not lower them.
-- A `subs2` Video File header mismatch gives `NEEDS_REVIEW` before mux. Fix the
-  header (`--video-file`), or the name is wrong.
+- A copied `subs2` with a foreign Video File header gives `NEEDS_REVIEW` before
+  mux. Fix the header (`--video-file`), or the name is wrong. A `subs2`
+  retimed through `subs_plan` is not checked (a raw source file keeps the
+  subber's own Video File header).
 - Source audio can have inverted polarity. That is fine.
 - Shell tool note: the terminal tool refused `&` backgrounding in this workflow.
   Use the background option of the tool or separate calls.

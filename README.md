@@ -257,9 +257,11 @@ subtitle stream has default disposition.
 
 Set `subs2` to add a second subtitle file. It must already be timed to the
 target. The script copies it unchanged. Use `subs2_title` for its title
-(default: the file name). If it is an ASS file with a `Video File:` line in
-`[Aegisub Project Garbage]`, the name must be the target file name. When it is
-not, the episode stops with `NEEDS_REVIEW`.
+(default: the file name). If it is a copied ASS file with a `Video File:` line
+in `[Aegisub Project Garbage]`, the name must be the target file name. When it
+is not, the episode stops with `NEEDS_REVIEW`. A `subs2` retimed through
+`subs_plan` does not get this check: it is timed to the target by the plan, and
+a raw source file keeps the subber's own Video File header.
 
 ### Sign overrides in the pipeline
 

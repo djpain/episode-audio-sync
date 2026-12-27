@@ -403,20 +403,24 @@ run_episode() {
         mv -- "$tmp2" "$DIR/subtitles2$sub2_ext" \
           || { rm -f "$tmp2"; logline "subs2 write failed"; return 2; }
       else
+        # Copy path: subs2 claims to be target-timed already. The Video File
+        # header names the cut the file was authored against, so a foreign
+        # name needs review. A retimed subs2 keeps the raw source header, so
+        # it does not get this check.
+        if [[ $sub2_ext == .ass || $sub2_ext == .ssa ]]; then
+          local vf=""
+          vf=$(awk -F': *' 'tolower($1)=="video file" {print $2; exit}' "$subs2" | tr -d '\r')
+          vf=${vf%"${vf##*[![:space:]]}"}
+          if [[ -n $vf && $(basename -- "$vf") != $(basename -- "$target") ]]; then
+            logline "subs2 Video File header ($vf) is not the target ($(basename -- "$target")); timing needs review"
+            echo "$out" > "$DIR/needs_review"
+            echo "ep$ep: NEEDS_REVIEW (subs2 timing header)"
+            return 3
+          fi
+        fi
         cp -- "$subs2" "$DIR/subtitles2$sub2_ext" || { logline "subs2 copy failed"; return 2; }
       fi
       sub2_file="$DIR/subtitles2$sub2_ext"
-      if [[ $sub2_ext == .ass || $sub2_ext == .ssa ]]; then
-        local vf=""
-        vf=$(awk -F': *' 'tolower($1)=="video file" {print $2; exit}' "$sub2_file" | tr -d '\r')
-        vf=${vf%"${vf##*[![:space:]]}"}
-        if [[ -n $vf && $(basename -- "$vf") != $(basename -- "$target") ]]; then
-          logline "subs2 Video File header ($vf) is not the target ($(basename -- "$target")); timing needs review"
-          echo "$out" > "$DIR/needs_review"
-          echo "ep$ep: NEEDS_REVIEW (subs2 timing header)"
-          return 3
-        fi
-      fi
       printf '%s\t%s\t%s\n' "${subs2_title:-$(basename -- "$subs2")}" eng "$sub2_ext" > "$DIR/subs2.meta"
     fi
     if [[ -n $sub1_file || -n $sub2_file ]]; then
