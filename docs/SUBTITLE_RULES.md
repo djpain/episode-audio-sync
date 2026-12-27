@@ -153,7 +153,12 @@ The function runs automatically after the overrides on ASS/SSA files. Pass
 episode. The group uses this option when it wants hardcoded title text covered
 instead (current policy, all episodes).
 
-With `--no-lift`, `retime_subs.raise_dialogue_layer` runs instead. Every
+With `--no-lift`, `retime_subs.strip_dialogue_top_alignment` runs first:
+source-authored top alignment (`\an7`/`\an8`/`\an9`, legacy `\a5`-`\a7`) on
+dialogue cues that have no `\pos`/`\move` is stripped, so the cue renders at
+the bottom. Positioned dialogue and non-dialogue styles (sign cards, credits)
+keep their placement. The log line is `reverted N dialogue cues from source
+top alignment to bottom`. Then `retime_subs.raise_dialogue_layer` runs. Every
 dialogue cue that overlaps a lower-half non-dialogue cue in time gets `Layer` =
 max overlapping other Layer + 1 (only the Layer field changes). As a result,
 yellow dialogue draws over the white card instead of under it. Note that this

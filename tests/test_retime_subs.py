@@ -413,20 +413,23 @@ class LiftOverlapTest(unittest.TestCase):
         self.assertEqual(lifted, [])
 
     def test_srt_is_not_lifted(self):
-        data, _, lifted = rs.convert(b'1\n00:00:01,000 --> 00:00:02,000\nHi\n',
-                                     '.srt', self.m, return_lifted=True)
+        data, _, lifted, reverted = rs.convert(b'1\n00:00:01,000 --> 00:00:02,000\nHi\n',
+                                               '.srt', self.m, return_lifted=True)
         self.assertEqual(lifted, [])
+        self.assertEqual(reverted, [])
         self.assertIn(b'Hi', data)
 
     def test_convert_applies_lift_by_default(self):
-        data, _, lifted = rs.convert(self.ASS.encode(), '.ass', self.m,
-                                     return_lifted=True)
+        data, _, lifted, reverted = rs.convert(self.ASS.encode(), '.ass', self.m,
+                                               return_lifted=True)
+        self.assertEqual(reverted, [])
         self.assertEqual(len(lifted), 5)
         self.assertIn(b'{\\an8}Boundary line', data)
 
     def test_convert_lift_false_keeps_source_placement(self):
-        data, _, raised = rs.convert(self.ASS.encode(), '.ass', self.m,
-                                     return_lifted=True, lift=False)
+        data, _, raised, reverted = rs.convert(self.ASS.encode(), '.ass', self.m,
+                                               return_lifted=True, lift=False)
+        self.assertEqual([r['text'] for r in reverted], ['Top line'])
         self.assertTrue(raised)
         self.assertEqual(len(raised), 7)
         self.assertIn(b',def2,,0,0,0,,Boundary line', data)
@@ -570,6 +573,63 @@ class CentreCueXTest(unittest.TestCase):
                                              'old_start': 1.0, 'pos': [679, 821]}])
         out = rs.centre_cue_x(out)
         self.assertIn('{\\pos(720,821)}{\\a6}Dialogue off centre', out)
+
+
+class StripTopDialogueTest(unittest.TestCase):
+    ASS = (
+        '[Script Info]\r\n'
+        'PlayResY: 1080\r\n'
+        '\r\n'
+        '[V4+ Styles]\r\n'
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, '
+        'BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, '
+        'BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\r\n'
+        'Style: def2,Arial,72,&H0000FFFF,&H00FFFF00,&H00000008,&H80000008,0,0,0,0,100,100,0,0,1,6.75,0,2,23,23,86,0\r\n'
+        'Style: mactitle,Georgia,108,&H0000FFFF,&H00FFFF00,&H00000008,&H80000008,-1,0,0,0,100,100,0,0,1,9,0,2,68,68,68,0\r\n'
+        '\r\n'
+        '[Events]\r\n'
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n'
+        'Dialogue: 0,0:00:01.00,0:00:02.00,def2,,0,0,0,,{\\an8}Top line\r\n'
+        'Dialogue: 0,0:00:02.00,0:00:03.00,def2,,0,0,0,,{\\an8\\i1\\c&HFFFF80&}Formatted top\r\n'
+        'Dialogue: 0,0:00:03.00,0:00:04.00,def2,,0,0,0,,{\\a6\\c&HFFFF80&}Legacy top\r\n'
+        'Dialogue: 0,0:00:04.00,0:00:05.00,def2,,0,0,0,,{\\an8\\pos(720,300)}Placed top\r\n'
+        'Dialogue: 0,0:00:05.00,0:00:06.00,def2,,0,0,0,,{\\an8\\move(720,300,720,200)}Moving top\r\n'
+        'Dialogue: 0,0:00:06.00,0:00:07.00,mactitle,,0,0,0,,{\\an8}Top card\r\n'
+        'Dialogue: 0,0:00:07.00,0:00:08.00,def2,,0,0,0,,{\\a10}Legacy middle\r\n'
+        'Dialogue: 0,0:00:08.00,0:00:09.00,def2,,0,0,0,,{\\alpha&H80&}Alpha fade\r\n'
+        'Dialogue: 0,0:00:09.00,0:00:10.00,def2,,0,0,0,,{\\an80}Long tag\r\n'
+        'Dialogue: 0,0:00:10.00,0:00:11.00,def2,,0,0,0,,{\\pos(720,200)\\an8}Pos then an8\r\n'
+    )
+
+    def test_strips_top_alignment_from_unpositioned_dialogue(self):
+        out, reverted = rs.strip_dialogue_top_alignment(self.ASS)
+        self.assertIn(',def2,,0,0,0,,Top line\r\n', out)
+        self.assertIn(',def2,,0,0,0,,{\\i1\\c&HFFFF80&}Formatted top\r\n', out)
+        self.assertIn(',def2,,0,0,0,,{\\c&HFFFF80&}Legacy top\r\n', out)
+        self.assertEqual([r['text'] for r in reverted],
+                         ['Top line', 'Formatted top', 'Legacy top'])
+
+    def test_keeps_positioned_non_dialogue_and_other_tags(self):
+        out, reverted = rs.strip_dialogue_top_alignment(self.ASS)
+        self.assertIn('{\\an8\\pos(720,300)}Placed top', out)
+        self.assertIn('{\\an8\\move(720,300,720,200)}Moving top', out)
+        self.assertIn(',mactitle,,0,0,0,,{\\an8}Top card', out)
+        self.assertIn('{\\a10}Legacy middle', out)
+        self.assertIn('{\\alpha&H80&}Alpha fade', out)
+        self.assertIn('{\\an80}Long tag', out)
+        self.assertIn('{\\pos(720,200)\\an8}Pos then an8', out)
+        self.assertEqual(len(reverted), 3)
+
+    def test_idempotent(self):
+        once, _ = rs.strip_dialogue_top_alignment(self.ASS)
+        twice, reverted = rs.strip_dialogue_top_alignment(once)
+        self.assertEqual(once, twice)
+        self.assertEqual(reverted, [])
+
+    def test_no_mutation_when_nothing_to_strip(self):
+        text, reverted = rs.strip_dialogue_top_alignment('not an ass file\n')
+        self.assertEqual(text, 'not an ass file\n')
+        self.assertEqual(reverted, [])
 
 
 if __name__ == '__main__':

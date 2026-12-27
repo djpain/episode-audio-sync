@@ -239,11 +239,13 @@ the format. For `.ass` and `.ssa`, it changes the Start and End fields of
 
 After the script applies the overrides, it also prepends `{\an8}` to a `def2`
 dialogue cue when the cue overlaps any bottom text. To skip this, use
-`subs_lift=0` / `--no-lift`. That option instead raises the dialogue Layer
-above every lower-half cue that it overlaps. Bottom text is any other cue that
-the script draws in the lower half of the frame (`\pos`/`\move` y at or below
-half of `PlayResY`, an inline `\an1`-`\an3`/`\a1`-`\a3`, or a bottom-aligned
-style). Any positive overlap counts.
+`subs_lift=0` / `--no-lift`. That option instead strips source-authored top
+alignment from dialogue cues without a `\pos`/`\move` (`\an7`/`\an8`/`\an9`,
+legacy `\a5`-`\a7`), so dialogue renders at the bottom, and then raises the
+dialogue Layer above every lower-half cue that it overlaps. Bottom text is any
+other cue that the script draws in the lower half of the frame (`\pos`/`\move`
+y at or below half of `PlayResY`, an inline `\an1`-`\an3`/`\a1`-`\a3`, or a
+bottom-aligned style). Any positive overlap counts.
 
 Before the script adds the `{\an8}`, it strips `\pos`/`\move`/`\an`/legacy `\a`
 tags from dialogue that is already in the lower half. It also zeroes the
@@ -275,10 +277,11 @@ files and apply override files itself:
 - `subs_overrides` and `subs2_overrides` are colon lists of override JSON files
   (the `--overrides` format from `retime_subs.py`). One list entry for each
   file. Repeat `--overrides` in order.
-- `subs_lift` = `0` passes `--no-lift` to both retime calls. Dialogue keeps its
-  source placement (the script prepends no `{\an8}` and keeps positional tags).
-  The script raises the Layer of every dialogue cue that overlaps lower-half
-  text above it, so the yellow dialogue draws on top of the sign/translation.
+- `subs_lift` = `0` passes `--no-lift` to both retime calls. Dialogue stays at
+  the bottom: the script prepends no `{\an8}`, strips source-authored top
+  alignment from dialogue without a `\pos`, and keeps positional tags. The
+  script raises the Layer of every dialogue cue that overlaps lower-half text
+  above it, so the yellow dialogue draws on top of the sign/translation.
 - If `subs_overrides` is set and `subs_plan` is empty, `subs` uses the existing
   `subs_ref` plan (`fix_<label>/plan.json`). That needs `subs_ref` to be a
   source, not `target`. `subs2_overrides` always needs `subs_plan`.

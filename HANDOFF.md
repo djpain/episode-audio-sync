@@ -123,6 +123,11 @@ User preferences (seen so far, applies to every episode):
 - Before you start processing, report the checks. Timing feedback comes as
   "early", "half a second off" or "off a bit during the song". Fix the timing
   by measurement, not by a manual edit of the ASS.
+- Dialogue stays at the bottom, never at the top (opt 3): `--no-lift` strips
+  the raw ASS's own top alignment (`\an8`/`\an7`/`\an9`, legacy `\a5`-`\a7`)
+  from dialogue cues without a `\pos` (the ep6 raw ASS carried `{\an8}` on 25
+  dialogue lines, 2026-12-27). Dialogue that overlaps lower-half text is
+  raised in `Layer` instead.
 
 ## Subtitle method and limits
 

@@ -34,6 +34,8 @@ A_TAG = re.compile(r'\\a(\d+)')
 STRIP_POS_TAG = re.compile(r'\\(?:pos\s*\([^)]*\)|move\s*\([^)]*\)|an[1-9]|a(?=\d)\d+)')
 STRIP_POS_MOVE_TAG = re.compile(r'\\(?:pos\s*\([^)]*\)|move\s*\([^)]*\))')
 STRIP_WRAP_TAG = re.compile(r'\\q[0-3]')
+# Top alignment on dialogue: numpad \an7/\an8/\an9, legacy \a5/\a6/\a7.
+STRIP_TOP_ALIGN_TAG = re.compile(r'\\(?:an[789]|a(?:5|6|7))(?!\d)')
 
 
 def parse_clock(s):
@@ -640,6 +642,50 @@ def lift_dialogue_over_signs(text):
     return ''.join(out), lifted
 
 
+def strip_dialogue_top_alignment(text):
+    """Move source top-aligned dialogue back to the bottom (opt 3).
+
+    Some source ASS files carry the subber's own top alignment on dialogue
+    cues (``\\an7``/``\\an8``/``\\an9`` or legacy ``\\a5``/``\\a6``/``\\a7``).
+    With ``--no-lift`` the pipeline no longer lifts dialogue, but such a tag
+    still renders the cue at the top.  Strip the tag from dialogue cues that
+    have no explicit ``\\pos``/``\\move``; positioned cues and non-dialogue
+    styles keep their placement.  Returns (text, reverted) with one dict per
+    changed cue.
+    """
+    lines, fields, cues, _, _ = _ass_layout(text)
+    if not fields or 'style' not in fields or 'text' not in fields:
+        return text, []
+    ti = fields.index('text')
+
+    def plain(t):
+        return re.sub(r'\{[^}]*\}', '', t).replace('\\N', ' ').strip()
+
+    def repl(m):
+        inner = STRIP_TOP_ALIGN_TAG.sub('', m.group(1))
+        return '{' + inner + '}' if inner.strip() else ''
+
+    changed = {}
+    reverted = []
+    for ci, c in enumerate(cues, 1):
+        if c['style'] not in DIALOGUE_STYLES or POS_TAG.search(c['text']):
+            continue
+        m = STRIP_TOP_ALIGN_TAG.search(c['text'])
+        if not m:
+            continue
+        new = re.sub(r'\{([^}]*)\}', repl, c['text'])
+        if new == c['text']:
+            continue
+        reverted.append(dict(cue=ci, start=c['start'], end=c['end'],
+                             tag=m.group(0), text=plain(c['text'])))
+        c['parts'][ti] = new
+        changed[c['li']] = c['key'] + ':' + ','.join(c['parts'])
+    if not changed:
+        return text, []
+    out = [changed.get(i, line) for i, line in enumerate(lines)]
+    return ''.join(out), reverted
+
+
 def raise_dialogue_layer(text):
     """Draw dialogue over the other lower-half text it overlaps.
 
@@ -735,6 +781,7 @@ def convert(raw, suffix, mapper, overrides=None, video_file=None, return_lifted=
     text = raw.decode(encoding)
     suffix = suffix.lower()
     lifted = []
+    reverted = []
     if suffix == '.srt':
         if overrides:
             raise ValueError('overrides are only supported for ASS/SSA')
@@ -742,6 +789,8 @@ def convert(raw, suffix, mapper, overrides=None, video_file=None, return_lifted=
         enc = 'utf-8-sig' if bom else 'utf-8'
     elif suffix in ('.ass', '.ssa'):
         out, report = retime_ass(text, mapper)
+        if not lift:
+            out, reverted = strip_dialogue_top_alignment(out)
         if overrides:
             out = apply_overrides(out, overrides)
         out = centre_cue_x(out)
@@ -756,7 +805,7 @@ def convert(raw, suffix, mapper, overrides=None, video_file=None, return_lifted=
         raise ValueError(f'unsupported subtitle format: {suffix} (use .srt, .ass or .ssa)')
     result = out.encode(enc)
     if return_lifted:
-        return result, report, lifted
+        return result, report, lifted, reverted
     return result, report
 
 
@@ -785,9 +834,10 @@ def main():
         if isinstance(data, dict):
             data = data.get('overrides', [])
         overrides.extend(data)
-    data, report, lifted = convert(src.read_bytes(), dst.suffix, mapper, overrides,
-                                   args.video_file, return_lifted=True,
-                                   lift=not args.no_lift)
+    data, report, lifted, reverted = convert(src.read_bytes(), dst.suffix, mapper,
+                                             overrides, args.video_file,
+                                             return_lifted=True,
+                                             lift=not args.no_lift)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(data)
     text = data.decode('utf-8-sig', errors='replace')
@@ -803,6 +853,10 @@ def main():
     print(f'{src.name}: {total} cues kept, {dropped} dropped, {clipped} clipped/clamped, '
           f'{flagged} reading-time flags')
     if args.no_lift:
+        print(f'reverted {len(reverted)} dialogue cues from source top alignment to bottom')
+        for m in reverted:
+            print(f"  cue {m['cue']} {m['start']:.2f}-{m['end']:.2f}s "
+                  f"stripped {m['tag']}: {m['text'][:80]}")
         print(f'raised {len(lifted)} dialogue cues above signs (layer)')
         for m in lifted:
             print(f"  cue {m['cue']} {m['start']:.2f}-{m['end']:.2f}s "
