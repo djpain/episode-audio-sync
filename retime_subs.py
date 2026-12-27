@@ -436,10 +436,11 @@ def apply_overrides(text, overrides):
 def _ass_layout(text):
     """Parse ASS/SSA style alignments and event lines.
 
-    Returns (lines, fields, cues, is_bottom): the original lines with
+    Returns (lines, fields, cues, is_bottom, styles): the original lines with
     their line endings, the [Events] Format fields, the Dialogue cue
-    dicts (li, key, parts, si, ei, style, start, end, text) and
-    is_bottom(cue), True when the cue renders in the lower half.
+    dicts (li, key, parts, si, ei, style, start, end, text), is_bottom(cue)
+    (True when the cue renders in the lower half) and the style name ->
+    numpad Alignment dict.
     """
     lines = text.splitlines(keepends=True)
     section = ''
@@ -512,8 +513,65 @@ def _ass_layout(text):
             return int(m.group(1)) in (1, 2, 3)
         return styles.get(c['style'], 2) in (1, 2, 3)
 
-    return lines, fields, cues, is_bottom
+    return lines, fields, cues, is_bottom, styles
 
+
+
+LEGACY_A_TO_AN = {'1': 1, '2': 2, '3': 3, '5': 7, '6': 8, '7': 9,
+                  '9': 4, '10': 5, '11': 6}
+CENTRE_AN = (2, 5, 8)
+CENTRE_X_STYLES = DIALOGUE_STYLES + ('mactitle',)   # dialogue + translated sign cards
+POS_XY_TAG = re.compile(r'\\pos\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)')
+MOVE_TAG = re.compile(r'\\move\(\s*([^)]*)\)')
+CLIP_ORG_TAG = re.compile(r'\\(?:i?clip|org)\s*\(')
+
+
+def centre_cue_x(text, styles=CENTRE_X_STYLES):
+    """Centre centre-anchored subtitle cues on the PlayResX midline.
+
+    Source ASS files place some cues' ``\\pos`` x tens of pixels off
+    PlayResX/2 (and pos overrides copied that x).  For the subtitle styles in
+    ``styles`` (dialogue and the ``mactitle`` sign cards) whose effective
+    alignment is a centre column (numpad 2/5/8; legacy ``\\a2``/``\\a6``/
+    ``\\a10``) rewrite the x of ``\\pos`` and both x values of ``\\move`` to
+    PlayResX/2.  y and every other tag stay.  Cues with ``\\clip``/``\\iclip``/
+    ``\\org`` are left alone.  Karaoke and credit styles keep their layout.
+    """
+    m = re.search(r'^PlayResX:\s*(\d+)', text, re.M | re.I)
+    if not m:
+        return text
+    cx = int(m.group(1)) / 2.0
+    lines, fields, cues, _, styles = _ass_layout(text)
+    if not fields or 'style' not in fields or 'text' not in fields:
+        return text
+    ti = fields.index('text')
+    changed = {}
+    for c in cues:
+        if c['style'] not in styles or CLIP_ORG_TAG.search(c['text']):
+            continue
+        align = None
+        m = AN_TAG.search(c['text'])
+        if m:
+            align = int(m.group(1))
+        else:
+            m = A_TAG.search(c['text'])
+            if m:
+                align = LEGACY_A_TO_AN.get(m.group(1))
+        if align is None:
+            align = styles.get(c['style'], 2)
+        if align not in CENTRE_AN:
+            continue
+        new = POS_XY_TAG.sub(lambda g: '\\pos(%g,%s)' % (cx, g.group(2)),
+                             c['text'])
+        new = MOVE_TAG.sub(lambda g: '\\move(' + ','.join(
+            ('%g' % cx) if i in (0, 2) else v.strip()
+            for i, v in enumerate(g.group(1).split(','))) + ')', new)
+        if new != c['text']:
+            c['parts'][ti] = new
+            changed[c['li']] = c['key'] + ':' + ','.join(c['parts'])
+    if not changed:
+        return text
+    return ''.join(changed.get(i, line) for i, line in enumerate(lines))
 
 
 def lift_dialogue_over_signs(text):
@@ -530,7 +588,7 @@ def lift_dialogue_over_signs(text):
     Dialogue placed in the upper half keeps its placement. Any positive
     overlap (not just touching endpoints) lifts the whole cue.
     """
-    lines, fields, cues, is_bottom = _ass_layout(text)
+    lines, fields, cues, is_bottom, styles = _ass_layout(text)
 
     def plain(t):
         return re.sub(r'\{[^}]*\}', '', t).replace('\\N', ' ').strip()
@@ -592,7 +650,7 @@ def raise_dialogue_layer(text):
     raised, to that cue's Layer + 1. Returns (text, raised) where raised lists
     one dict per changed cue.
     """
-    lines, fields, cues, is_bottom = _ass_layout(text)
+    lines, fields, cues, is_bottom, styles = _ass_layout(text)
     if not fields or 'layer' not in fields:
         return text, []
     li = fields.index('layer')
@@ -686,6 +744,7 @@ def convert(raw, suffix, mapper, overrides=None, video_file=None, return_lifted=
         out, report = retime_ass(text, mapper)
         if overrides:
             out = apply_overrides(out, overrides)
+        out = centre_cue_x(out)
         if lift:
             out, lifted = lift_dialogue_over_signs(out)
         else:

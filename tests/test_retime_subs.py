@@ -519,5 +519,58 @@ class ReadingTimeTest(unittest.TestCase):
         self.assertEqual(flags[0]['flags'], ['short', 'fast'])
 
 
+class CentreCueXTest(unittest.TestCase):
+    ASS = (
+        '[Script Info]\r\n'
+        'PlayResX: 1440\r\n'
+        'PlayResY: 1080\r\n'
+        '\r\n'
+        '[V4+ Styles]\r\n'
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, '
+        'BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, '
+        'BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\r\n'
+        'Style: def2,Arial,72,&H0000FFFF,&H00FFFF00,&H00000008,&H80000008,0,0,0,0,100,100,0,0,1,6.75,0,2,23,23,86,0\r\n'
+        'Style: mactitle,Georgia,108,&H0000FFFF,&H00FFFF00,&H00000008,&H80000008,-1,0,0,0,100,100,0,0,1,9,0,2,68,68,68,0\r\n'
+        '\r\n'
+        '[Events]\r\n'
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n'
+        'Dialogue: 0,0:00:01.00,0:00:02.00,def2,,0,0,0,,{\\a6\\pos(679.5,839.25)}Dialogue off centre\r\n'
+        'Dialogue: 0,0:00:03.00,0:00:04.00,def2,,0,0,0,,{\\pos(722,827)}Plain dialogue pos\r\n'
+        'Dialogue: 0,0:00:05.00,0:00:06.00,def2,,0,0,0,,{\\move(699.75,900,733.5,900)}Moving line\r\n'
+        'Dialogue: 0,0:00:07.00,0:00:08.00,def2,,0,0,0,,{\\an8\\pos(693,820)}Top-centre line\r\n'
+        'Dialogue: 0,0:00:09.00,0:00:10.00,def2,,0,0,0,,{\\an4\\pos(300,400)}Left placed line\r\n'
+        'Dialogue: 0,0:00:09.50,0:00:10.00,def2,,0,0,0,,{\\pos(300,500)}Centre anchored at 300\r\n'
+        'Dialogue: 0,0:00:11.00,0:00:12.00,def2,,0,0,0,,{\\clip(0,0,1440,1080)\\pos(693,820)}Clipped line\r\n'
+        'Dialogue: 0,0:00:13.00,0:00:14.00,mactitle,,0,0,0,,{\\pos(1046.25,978.75)}Sign card\r\n'
+        'Dialogue: 0,0:00:15.00,0:00:16.00,mactitle,,0,0,0,,{\\pos(720,978.75)}Centred card\r\n'
+        'Dialogue: 0,0:00:17.00,0:00:18.00,def2,,0,0,0,,Centred by style\r\n'
+    )
+
+    def test_recentres_centre_column_dialogue_only(self):
+        out = rs.centre_cue_x(self.ASS)
+        self.assertIn('{\\a6\\pos(720,839.25)}Dialogue off centre', out)
+        self.assertIn('{\\pos(720,827)}Plain dialogue pos', out)
+        self.assertIn('{\\move(720,900,720,900)}Moving line', out)
+        self.assertIn('{\\an8\\pos(720,820)}Top-centre line', out)
+        self.assertIn('{\\an4\\pos(300,400)}Left placed line', out)   # left anchor kept
+        self.assertIn('{\\pos(720,500)}Centre anchored at 300', out)   # centre column recentred
+        self.assertIn('{\\clip(0,0,1440,1080)\\pos(693,820)}Clipped line', out)
+        self.assertIn('{\\pos(720,978.75)}Sign card', out)             # sign card centred too
+        self.assertIn('{\\pos(720,978.75)}Centred card', out)
+        self.assertIn('Centred by style', out)
+
+    def test_convert_recentres_dialogue(self):
+        text = self.ASS.replace('PlayResX: 1440', 'PlayResX: 1920').replace(
+            '{\\a6\\pos(679.5,839.25)}', '{\\a6\\pos(800,839.25)}')
+        out = rs.centre_cue_x(text)
+        self.assertIn('{\\a6\\pos(960,839.25)}Dialogue off centre', out)
+
+    def test_override_pos_x_is_recentred_even_if_not_720(self):
+        out = rs.apply_overrides(self.ASS, [{'style': 'def2', 'text': 'Dialogue off centre',
+                                             'old_start': 1.0, 'pos': [679, 821]}])
+        out = rs.centre_cue_x(out)
+        self.assertIn('{\\pos(720,821)}{\\a6}Dialogue off centre', out)
+
+
 if __name__ == '__main__':
     unittest.main()

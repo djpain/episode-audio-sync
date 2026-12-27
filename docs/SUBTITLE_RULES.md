@@ -68,6 +68,18 @@ Each entry in an overrides JSON list:
 - Ordering: the plan is applied first, then overrides in file order, then
   the bottom-text lift (below).
 
+## Subtitle centring (`retime_subs.centre_cue_x`)
+
+`retime_subs.py` runs `centre_cue_x` on every ASS/SSA output, after the
+overrides and before the lift/layer step. For the subtitle styles
+(`CENTRE_X_STYLES` = `def2` dialogue + `mactitle` sign cards) whose effective
+alignment is a centre column (numpad 2/5/8; legacy `\a2`/`\a6`/`\a10`) it
+rewrites the x of `\pos` and both x values of `\move` to `PlayResX/2`; y and
+every other tag stay. Source ASS files and some pos overrides carried an x
+tens of pixels off the midline (371-1046 on a 1440-wide script). Cues with
+`\clip`/`\iclip`/`\org` are skipped. Karaoke and credit styles keep their
+layout (multi-column blocks).
+
 ## Fitting inside the frame
 
 Every subtitle must render fully inside the picture: no band may touch row 0

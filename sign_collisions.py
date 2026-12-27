@@ -299,7 +299,7 @@ def _alpha_hide(text, layout, hide):
     libass lays invisible cues out exactly like visible ones, so collision
     stacking is preserved while only the wanted group shows in the render.
     """
-    lines, fields, cues, _ = layout
+    lines, fields, cues, *_ = layout
     ti = fields.index('text')
     out = text.splitlines(keepends=True)
     for c in cues:
@@ -400,7 +400,7 @@ def do_dialogue_overlap(a, text, renderer):
     the real (stacked) layout is measured. Masks are compared after a 2 px
     dilation.
     """
-    lines, fields, cues, _is_bottom = rs._ass_layout(text)
+    lines, fields, cues, _is_bottom, _styles = rs._ass_layout(text)
     pairs = dialogue_overlap_pairs(cues)
     if not pairs:
         print('no dialogue cues overlap other cues')
