@@ -15,9 +15,8 @@ neutral labels (`src1`, `src2`, `sub1`, `sub2`).
   has `numpy`, `scipy` and `pillow`. Use `uv run python SCRIPT` for
   `bit_depth.py`, `refine_plan.py`, `verify_sync.py`, `song_overrides.py`,
   `sign_collisions.py`, `contact_sheet.py`, `visual_check.py` and the tests.
-  `sync-episodes.sh` uses `$ROOT/.venv/bin/python` as `$PY`. If that file does
-  not exist, `$PY` falls back to the old AutoSync path
-  `~/src/AutoSync/AutoSync/.venv/bin/python`. `AUTOSYNC_PY` overrides `$PY`.
+  `sync-episodes.sh` uses `$ROOT/.venv/bin/python` as `$PY`. `AUTOSYNC_PY`
+  overrides `$PY`.
 - `./bin/autosync` runs the AutoSync engine from the `vendor/autosync`
   submodule with `$ROOT/.venv/bin/python`. It is the default
   `$AUTOSYNC_BIN`. `AUTOSYNC_DIR` selects another AutoSync checkout.
@@ -32,9 +31,10 @@ neutral labels (`src1`, `src2`, `sub1`, `sub2`).
   that cache.
 - `visual_check.py OUT.mkv OUTDIR [--subs 0,1] [--clips]` makes contact sheets,
   waveform strips and review clips (it needs Pillow, which is in `.venv`).
-- `PROJECT_RULES.md` (outside the repo, at `DATA/`) still
-  names the old `~/src/AutoSync/AutoSync/.venv/bin/python` and
-  `.venv-whisper/bin/python` paths.
+- The old environments are removed: `.venv-whisper/`, the
+  `~/src/AutoSync/AutoSync/.venv` venv and `~/.local/bin/autosync`.
+  `PROJECT_RULES.md` (outside the repo, at `DATA/`) uses the
+  same project commands.
 
 ## Manifest and stages
 
@@ -231,7 +231,7 @@ User preferences (seen so far, applies to every episode):
   Person / Time Editing: sub2 group".
 - `song_overrides.py` is the tracked, generalised version of
   `local/make_ed_overrides.py`. The ep003-specific script did the fixes.
-- `local/`, `work/` and `.venv-whisper/` are gitignored. Another AI must look at
+- `local/` and `work/` are gitignored. Another AI must look at
   the files on disk for real names and paths, not at the repository.
 - **Subtitle placement policy (2026-12-25, reviewer feedback. From ep1,
   applies to all episodes)**: covering the hardcoded text is wanted, so the

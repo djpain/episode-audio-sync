@@ -44,14 +44,7 @@
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-PY=${AUTOSYNC_PY:-}
-if [[ -z $PY ]]; then
-  if [[ -x "$ROOT/.venv/bin/python" ]]; then
-    PY="$ROOT/.venv/bin/python"
-  else
-    PY="$HOME/src/AutoSync/AutoSync/.venv/bin/python"
-  fi
-fi
+PY=${AUTOSYNC_PY:-$ROOT/.venv/bin/python}
 AUTOSYNC=${AUTOSYNC_BIN:-$ROOT/bin/autosync}
 MANIFEST="$ROOT/episodes.tsv"
 WORK=${WORK:-$ROOT/work}
@@ -93,8 +86,8 @@ MANIFEST_DIR=$(cd -- "$(dirname -- "$MANIFEST")" && pwd)
 for bin in ffmpeg ffprobe; do
   command -v "$bin" >/dev/null || { echo "missing $bin" >&2; exit 2; }
 done
-[[ -x "$AUTOSYNC" ]] || { echo "missing autosync wrapper: $AUTOSYNC" >&2; exit 2; }
-[[ -x "$PY" ]] || { echo "missing AutoSync python: $PY" >&2; exit 2; }
+[[ -x "$AUTOSYNC" ]] || { echo "missing autosync wrapper: $AUTOSYNC (run: uv sync; git submodule update --init --recursive)" >&2; exit 2; }
+[[ -x "$PY" ]] || { echo "missing project python: $PY (run: uv sync)" >&2; exit 2; }
 mkdir -p "$WORK"
 
 resolve() {

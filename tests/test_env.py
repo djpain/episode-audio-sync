@@ -53,7 +53,7 @@ class TestProjectEnvironment(unittest.TestCase):
             env=self.env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("missing autosync wrapper", r.stderr)
-        self.assertNotIn("missing AutoSync python", r.stderr)
+        self.assertNotIn("missing project python", r.stderr)
         self.assertIn("episodes=0", r.stdout)
 
     def test_sync_episodes_env_overrides_still_work(self):
