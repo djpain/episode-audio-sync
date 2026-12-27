@@ -308,6 +308,7 @@ User preferences (seen so far, applies to every episode):
   deleted. ep1-5 rebuilt from `.mux.done` only (subs untouched): every output
   now has 10 font attachments and no image attachment; video, audio and both
   subtitle tracks byte-equal to the previous build; 1 chapter; tracks and
-  default flags unchanged. Backups: `.prev9`. `episodes.tsv.example` and
+  default flags unchanged. The `.prev9` backups were deleted 2026-12-27 at the
+  user's request (no `.prev*` backups remain). `episodes.tsv.example` and
   README now show `cover_from` empty as the default; the two movie
   outputs never had a cover. Future episodes: leave `cover_from` empty.
