@@ -363,6 +363,10 @@ User preferences (seen so far, applies to every episode):
   All `.prev*` / `.opt3cand` backups for ep1-5 were deleted on 2026-12-27 at the
   user's request. ep1-5 are final. Every earlier `.prev*` backup name in this
   file is historical.
+
+  Shipped ep1-5 stay frozen after the 2026-12-27 no-top strip (user: "leave
+  ep1-5 alone. They have already shipped"): ep1 sub1 0:14:10.28 (a dialogue line) is still top-aligned in the shipped file, so a rerun of
+  ep1 would differ from shipped by that one cue. Do not rebuild ep1-5.
 - **Episode 6**: not started. As of 2026-12-27, no `ep6/` folder and no
   `local/ep006*` manifest or overrides exist on disk. The inputs must be staged
   first.
