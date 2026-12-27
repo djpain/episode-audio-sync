@@ -161,6 +161,24 @@ timestamps to check. Other override kinds (sign timing, nowrap) still need
 confirmation. When vision-reviewing, ignore anything present in the plain
 panel and ask only about the added subtitle cues.
 
+## Title-card sync rule (standing, 2026-12-27)
+
+Any subtitle cue that translates a burned-in title card (the series title
+style `seriestitle`, an episode title, a next-episode title) must be timed to
+the card on **both** subtitle tracks. Get start and end from the picture
+using the rule 5 method: frame-level scan + vision, midpoint of
+last-absent/first-visible for the start and last-visible/first-absent for the
+end (0.1 s contact sheets when frames are ambiguous). The cue's own `\fad`
+starts at zero opacity, so do not shift `start` back by the fade length.
+Apply as `start`/`end` in each track's override JSON (`old_start` = the
+post-plan cue time, not raw source time), regenerate from the raw ASS +
+overrides and remux (never hand-edit the synced ASS). Check every new
+episode's opening for a title card; if there is no card, leave the cue
+dropped. The sign detector defaults to `--style mactitle`; for a title card
+run it with `--style seriestitle` and/or the vision probe. Sign-timing
+confirmation (rule 4 in `PROJECT_RULES.md`) still applies unless the user has
+explicitly asked for the fix.
+
 ## Dialogue-overlap scan (`sign_collisions.py --dialogue-overlap`)
 
 Finds dialogue that shares screen pixels with another subtitle cue (e.g. a

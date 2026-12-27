@@ -312,3 +312,28 @@ User preferences (seen so far, applies to every episode):
   user's request (no `.prev*` backups remain). `episodes.tsv.example` and
   README now show `cover_from` empty as the default; the two movie
   outputs never had a cover. Future episodes: leave `cover_from` empty.
+
+- **Title-card sync rule (2026-12-27, user)**: any subtitle cue translating a
+  burned-in title card (`seriestitle`, episode title, next-episode title) must
+  be timed to the card on both tracks — frame-level scan + vision (rule 5
+  method; midpoint last-absent/first-visible for start, last-visible/
+  first-absent for end), applied as a `start`/`end` override in both
+  override JSONs, then regenerate from raw + overrides. Never hand-edit the
+  synced ASS. Check every new episode's opening for a title card. Full text:
+  `PROJECT_RULES.md` rule 11 and `docs/SUBTITLE_RULES.md` "Title-card sync
+  rule".
+  Applied to ep1 and ep5 `seriestitle` ("Sample Series Title"):
+  ep1 `13.85–18.51 -> 11.44–18.59` (image boundaries 11.411/11.428 and
+  18.585/18.602; 11.44 is the first clearly-changed frame, one frame after
+  the 11.42 midpoint) and ep5 `14.19–18.86 -> 11.32–18.53` (boundaries
+  11.311/11.328 and 18.518/18.535). ep2–4 have no `seriestitle` dialogue cue
+  in the final ASS and no title card at the opening. The ep5 rebuild also
+  applied the pending centring pass (karaoke/smallfont/credits x -> 720,
+  17 sub1 / 19 sub2 non-title lines) because its work ASS predated commit
+  `0098771`; ep2 work ASS is still pre-centring (34-line diff if
+  regenerated) — flagged, not touched. Backups now on disk:
+  `ep1/...multi.mkv.prev`, `ep5/...multi.mkv.prev`, and the four override
+  JSONs `.bak-titlecard`. Verified: extracted t5/t6 byte-equal to work ASS,
+  only subtitle streams differ old vs new, video/audio/attachments/chapters
+  and metadata hashes identical, no other cue overlaps the widened title
+  window.
