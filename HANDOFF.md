@@ -367,9 +367,36 @@ User preferences (seen so far, applies to every episode):
   Shipped ep1-5 stay frozen after the 2026-12-27 no-top strip (user: "leave
   ep1-5 alone. They have already shipped"): ep1 sub1 0:14:10.28 (a dialogue line) is still top-aligned in the shipped file, so a rerun of
   ep1 would differ from shipped by that one cue. Do not rebuild ep1-5.
-- **Episode 6**: not started. As of 2026-12-27, no `ep6/` folder and no
-  `local/ep006*` manifest or overrides exist on disk. The inputs must be staged
-  first.
+- **Episode 6 (shipped 2026-12-27)**: inputs in `DATA/ep6/`:
+  `target.mkv` (target), `src1.mkv`
+  (src1), `src2.mkv` (src2; first staging was zero-filled from
+  byte 0, re-staged and re-verified), `xxx…006…sub1.ass` and `…sub2_Revised.ass`.
+  Track titles are `sub1 (Revised)` and
+  `sub2 (Revised)` (`local/ep006.tsv`, `subs_lift=0`, no cover).
+  - Audio: src1 synced directly. DTS-HD MA and TrueHD blocked at backwards
+    joins 1330.98 / 1330.94 s → anchor-line plans
+    (`local/make_section_plans_ep6.py`), refine + recursive fine split
+    (`local/fine_split_ep6.py`), 53–56 segments. TrueHD has three step offsets
+    vs DTS (measured against the DTS synced render):
+    −17.75 ms (src < 1332.6), −47.81 ms (1332.6 ≤ src < 1428.0), −78.94 ms
+    (src ≥ 1428.0), tail split at target 1334.839 (`local/make_truehd_plan_ep6.py`).
+  - Subs: the raw ASS files are **already target-timed** → identity plan
+    `local/ep006_subs_base.json` (one audio segment 0→1354.92, speed 1.0;
+    390/382 cues kept, 0 dropped). A source→target plan would drop 25/22 cues.
+  - Placement (new no-top rule): sub1 raw carried `{\an8}` on 25 def2 cues;
+    `--no-lift` now strips source top alignment (`retime_subs.strip_dialogue_top_alignment`,
+    commit d1cbc18). After the strip, 19 new def2 `pos` overrides sub1 (lowest y
+    with 0 overlap vs cards; 10:06.27 → y 900 and 4:38.66 → y 965 are the
+    highest) + 3 sub2 from the earlier merge scan. Final: dialogue-overlap 0/0
+    both, scan_all 0 both, clipped 0 both, centre max |off| 7.0 px.
+  - Verify: src1 1265/1352 0.936 {2.44, 4.12, 8.19}; dts 437/557 0.785
+    {2.0, 6.0, 36.0}; truehd 398/555 0.717 {2.0, 8.0, 34.0}; ok=1.
+  - Output `target.multi.mkv` (3,113,273,004 B).
+    Backups and `/tmp` scratch deleted 2026-12-27 at the user's request; ep6
+    final.
+- **Pipeline fix (2026-12-27, commit 88737a0)**: the subs2 `Video File:` header
+  check runs only on the copy path; a retimed subs2 is exempt (ep6 sub2 names a
+  foreign editor file). Tests in `tests/test_pipeline_subs.py`.
 - **No cover image in outputs (2026-12-27, user)**: all five episode MKVs no
   longer have the `cover.jpg` attachment. Do not copy it again.
   `cover_from` is left empty in every `local/ep00N.tsv`. The mux stage attaches a
