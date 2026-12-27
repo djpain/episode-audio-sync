@@ -273,3 +273,29 @@ User preferences (seen so far, applies to every episode):
   (reverted, unconfirmed), ep1 sub1 7:24.91 still merged with the name card.
   Per-episode settings: `DATA/PROJECT_RULES.md`
   ("Per-episode settings (recorded 2026-12-25)").
+
+- **Centring rule (2026-12-26, commit `0098771`)**: `retime_subs.centre_cue_x`
+  runs on every ASS output after overrides and before the lift/layer step.
+  For centre-anchored cues (numpad 2/5/8; legacy `\a2`/`\a6`/`\a10`) in the
+  `def2` dialogue and `mactitle` sign-card styles it rewrites `\pos` x (and
+  both `\move` x values) to PlayResX/2; y stays. `\clip`/`\iclip`/`\org`
+  cues are skipped; karaoke/credit styles untouched. Source ASS and some pos
+  overrides carried x 675-754 (dialogue) and 371-1046 (cards) on a 1440
+  script. All five episodes rebuilt; 7 override x values set to 720 (ep1 x2,
+  ep2 x2, ep3 x1, ep4 x2). Two dialogue-overlap merges caused by centring
+  were fixed with `def2` pos lifts: ep3 sub2 8.69 (a dialogue line) y 830.25 -> 827 and ep4 sub2 169.06 (a dialogue line) y
+  843.75 -> 840. Checks after rebuild: 20 pixel-centring TSVs (def2/`mactitle`
+  both tracks; max|off| 7.0 / 6.0 px = glyph-bbox bias), 10 dialogue-overlap
+  logs 0 mask intersections, VLM pass on 532 cue-frames overlapping
+  `signs_detect` windows (Q6_K): centred YES 507 / NO 25, all 25 within
+  6.5 px on the pixel check. Evidence: `DATA/centering_review/`
+  (vlm frames deleted). Helper scripts (untracked, `local/`):
+  `centre_pixel_check.py`, `burnin_centre_vlm.py`.
+- **ep4 Sample Name card end (2026-12-27, user-approved)**: `mactitle`
+  "Sample Name von Müster" `end` 331.6 -> 331.10 in both ep4
+  override JSONs (burned-in name disappears with the shot cut at ~331.12);
+  ep4 rebuilt (`.prev8`) then verified cue-equal. All `.prev*` / `.opt3cand`
+  backups for ep1-5 were deleted 2026-12-27 at the user's request; ep1-5 are
+  final. Every earlier `.prev*` backup name in this file is historical.
+- **Episode 6**: not started. No `ep6/` folder, no `local/ep006*` manifest or
+  overrides on disk as of 2026-12-27; inputs must be staged first.
