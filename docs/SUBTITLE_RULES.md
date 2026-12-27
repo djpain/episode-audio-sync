@@ -1,220 +1,251 @@
 # Subtitle rules (generic)
 
 Rules and invariants for retiming and placing subtitles with this repo.
-They apply to any show. Mechanics for individual stages live in `README.md`
-(see "Subtitles", "Sign overrides in the pipeline" and "Manual timing
-overrides (--overrides)"); this file records the cross-episode rules that
-are not obvious from the code alone.
+They apply to any show. `README.md` gives the mechanics for each stage (see
+"Subtitles", "Sign overrides in the pipeline" and "Manual timing overrides
+(--overrides)"). This file records the cross-episode rules that the code
+alone does not show.
 
 ## Pipeline invariants
 
 - Always regenerate a synced subtitle from the **raw source ASS** plus
-  `--overrides` (and the plan). Never retime an already-synced file: it
-  contains applied overrides and `{\an8}` lifts, so a second pass shifts
-  moved cues again and double-lifts.
+  `--overrides` (and the plan). Never retime an already-synced file. The
+  synced file contains applied overrides and `{\an8}` lifts. A second pass
+  then shifts the moved cues again and double-lifts.
 - Never hand-edit the synced `.ass` for timing or placement. Use an override
-  file (below).
-- Before changing anything, prove the baseline: run the pipeline with no
-  `--overrides` against the raw source and compare the sha256 to the current
-  synced output. When they match, any later diff is exactly your change.
-- Dry run before a remux. Make a temp workdir with stub markers
+  JSON (below).
+- Before you change anything, prove the baseline. Run the pipeline with no
+  `--overrides` against the raw source. Compare the sha256 to the current
+  synced output. When the two match, any later diff is your change alone.
+- Before a remux, do a dry run. Make a temp workdir with stub markers
   (`.probe.done`, `.extract.done`, `.sync.done`, `.refine.done`,
-  `.verify.done`), an empty `streams.tsv`, and a manifest copy whose `out`
-  points to the temp path. Run
-  `sync-episodes.sh --manifest M --work W --only N --stop-after subs`,
-  then compare sha256 of `subtitles.ass` / `subtitles2.ass` to the files the
-  dry run should produce.
-- To redo the subs and mux stages for an episode:
+  `.verify.done`), an empty `streams.tsv`, and a manifest copy. The `out`
+  field of the copy points to the temp path. Run
+  `sync-episodes.sh --manifest M --work W --only N --stop-after subs`.
+  Then compare the sha256 of `subtitles.ass` and `subtitles2.ass` to the
+  files that the dry run must produce.
+- To redo the subs and mux stages for an episode, use this command:
   `rm -f work/epNNN/.subs.done work/epNNN/.mux.done work/epNNN/needs_review`.
-- After a remux, verify all of:
+- After a remux, make sure that all of these items are correct:
   - `mkvmerge -J`: track count, codecs, names, default flags, attachments,
     chapters.
-  - `mkvextract tracks 5: t5.ass 6: t6.ass` and compare cue text/times to the
-    work files (normalise BOM/CRLF, strip trailing whitespace).
-  - Video and every audio stream hash with
-    `ffmpeg -i X -map 0:v -map 0:a -c copy -f streamhash -hash md5 -`
-    identical to the previous mux. Only subtitle bytes may change.
-  - Refresh the `xxx...synced.ass` copies from the work files afterwards.
+  - `mkvextract tracks 5: t5.ass 6: t6.ass`. Then compare the cue text and the
+    cue times to the work files. Normalise the BOM and CRLF, and strip
+    trailing whitespace.
+  - The video stream and every audio stream hash with
+    `ffmpeg -i X -map 0:v -map 0:a -c copy -f streamhash -hash md5 -`,
+    identical to the previous mux. Only the subtitle bytes can change.
+  - After that, refresh the `xxx...synced.ass` copies from the work files.
 
 ## Override schema (`retime_subs.apply_overrides`)
 
-Each entry in an overrides JSON list:
+Each entry in an override JSON list has this form:
 
 ```json
 {"style": "def2", "text": "some text substring", "old_start": 22.07,
  "start": 18.58, "end": 22.47, "pos": [720, 1060]}
 ```
 
-- `style` must equal the cue style (case-sensitive as written); `text` is a
-  substring of the cue's raw text field; `old_start` must be within ±0.05 s
-  of the cue start after the plan is applied.
-- Every entry must match **exactly one** cue or the whole run fails.
-- Optional `start` / `end` set the cue times; optional `pos` (`[x, y]` or
-  `"x,y"`) sets placement. `pos` removes an existing `\pos`/`\move` and
-  prepends `{\pos(x,y)}`; it keeps `\an` / legacy `\a` alignment so the
-  anchor meaning of y (top / middle / bottom edge) stays as the cue had it.
-- A `def2` (dialogue) entry with `pos` is allowed: under the opt 3 policy
-  (dialogue stays at the bottom, Layer raised above bottom text) it is the
-  fix for a dialogue cue that is still unreadable inside a sign card.
-  Find y by rendering (dialogue-only vs other-only masks -> overlap 0) and
-  prefer placing the block above the card when there is no clean gap below it.
-  Only one entry may match a given cue (`apply_overrides` stops at the first
-  match): merge `pos` into the cue's existing timing entry instead of adding
-  a second one for the same `old_start`.
-- Optional `nowrap: true` prepends `{\q2}` (and removes any existing `\qN`):
-  libass breaks lines only at explicit `\N`, so a long one-line sign no longer
-  wraps at the style margins into a second line that can fall off the bottom
-  of the frame. Required when a sign does not fit on one wrapped line.
-- Ordering: the plan is applied first, then overrides in file order, then
-  the bottom-text lift (below).
+- `style` must equal the cue style (case-sensitive as written). `text` is a
+  substring of the raw text field of the cue. `old_start` must be within
+  ±0.05 s of the cue start after the plan is applied.
+- Every entry must match **exactly one** cue. If an entry matches a different
+  number, the whole run fails.
+- The optional `start` and `end` fields set the cue times. The optional `pos`
+  field (`[x, y]` or `"x,y"`) sets the placement. `pos` removes an existing
+  `\pos`/`\move` and prepends `{\pos(x,y)}`. It keeps the `\an` / legacy `\a`
+  alignment, so the anchor meaning of y (top / middle / bottom edge) stays as
+  the cue had it.
+- A `def2` (dialogue) entry with `pos` is legal. Under the opt 3 policy
+  (dialogue stays at the bottom, Layer raised above bottom text) it is the fix
+  for a dialogue cue that is still unreadable inside a sign card. Find y by
+  rendering (dialogue-only vs other-only masks -> overlap 0). Prefer to place
+  the block above the card when there is no clean gap below it. Only one entry
+  can match a given cue, because `apply_overrides` stops at the first match.
+  Merge `pos` into the existing timing entry of the cue instead of adding a
+  second entry for the same `old_start`.
+- The optional `nowrap: true` field prepends `{\q2}` and removes any existing
+  `\qN`. libass breaks lines only at an explicit `\N`. As a result, a long
+  one-line sign no longer wraps at the style margins into a second line. That
+  second line can fall off the bottom of the frame. When a sign does not fit
+  on one wrapped line, this field is mandatory.
+- Order of operations: the pipeline applies the plan first. Then it applies
+  the overrides in file order. Then it applies the bottom-text lift (below).
 
 ## Subtitle centring (`retime_subs.centre_cue_x`)
 
-`retime_subs.py` runs `centre_cue_x` on every ASS/SSA output, after the
-overrides and before the lift/layer step. For the subtitle styles
-(`CENTRE_X_STYLES` = `def2` dialogue + `mactitle` sign cards) whose effective
-alignment is a centre column (numpad 2/5/8; legacy `\a2`/`\a6`/`\a10`) it
-rewrites the x of `\pos` and both x values of `\move` to `PlayResX/2`; y and
-every other tag stay. Source ASS files and some pos overrides carried an x
-tens of pixels off the midline (371-1046 on a 1440-wide script). Cues with
-`\clip`/`\iclip`/`\org` are skipped. Karaoke and credit styles keep their
-layout (multi-column blocks).
+`retime_subs.py` runs `centre_cue_x` on every ASS/SSA output. It runs after
+the overrides and before the lift/layer step. The subtitle styles
+(`CENTRE_X_STYLES` = `def2` dialogue + `mactitle` sign cards) use a centre
+column as their effective alignment (numpad 2/5/8, legacy `\a2`/`\a6`/`\a10`).
+For these styles, the function rewrites the x of `\pos` and both x values of
+`\move` to `PlayResX/2`. The y value and every other tag stay.
+
+Source ASS files and some pos overrides carried an x that was tens of pixels
+off the midline (371-1046 on a 1440-wide script). The function skips cues with
+`\clip`/`\iclip`/`\org`. Karaoke and credit styles keep their layout
+(multi-column blocks).
 
 ## Fitting inside the frame
 
-Every subtitle must render fully inside the picture: no band may touch row 0
+Every subtitle must render fully inside the picture. No band can touch row 0
 or the last row. `sign_collisions.py` reports `clipped=yes` when any sample
-touches the top or bottom edge (separate from `coll`; do not confuse it with
-burned-in-text hits). A clipped sign is a hard failure, not a nitpick.
-Fixes, in order of preference:
+touches the top or bottom edge. This report is separate from `coll`. Do not
+confuse it with burned-in-text hits. A clipped sign is a hard failure, not a
+nitpick.
 
-- `nowrap: true` when the text is one logical line that libass wrapped and the
-  single line fits the frame width.
-- `pos` to move the cue (and/or re-anchor) so the full text fits, still
-  clearing burned-in text (below).
-- Split into multiple cues with explicit `\N` only if the sign is genuinely
-  two lines in the picture.
+Use these fixes in order of preference:
+
+- Use `nowrap: true` when libass wrapped one logical line and the single line
+  fits the frame width.
+- Use `pos` to move the cue and to re-anchor it when necessary, so the full
+  text fits. The result must still clear burned-in text (below).
+- If the sign is genuinely two lines in the picture, split it into multiple
+  cues with an explicit `\N`.
 
 ## Reading time
 
-`retime_subs.py` flags dialogue cues that are hard to read after mapping:
-`short` (on screen < 1.0 s), `fast` (> 20 visible characters per second) and
-`shrunk` (target more than 0.15 s shorter than its source). Visible characters
-are the text with `{...}` tags removed and `\N` counted as a space; only the
-dialogue style (`def2`) is checked. Flags are printed in `work/epNNN/subs.log`
-and never change timings. `shrunk` points at a cut or clamp in the mapping —
-fix that at the source (plan gap, override), not by stretching the cue. A
-proposed longer `end` must not overlap the next dialogue cue.
+`retime_subs.py` flags dialogue cues that are hard to read after the mapping.
+The flags are `short` (on screen < 1.0 s), `fast` (> 20 visible characters per
+second) and `shrunk` (target more than 0.15 s shorter than its source). Visible
+characters are the text with `{...}` tags removed and `\N` counted as a space.
+The check applies to the dialogue style (`def2`) only.
 
-Small gaps (≤ 0.2 s) between plan segments are refine-fit jitter: a cue that
-crosses one is mapped through both segments and keeps its duration. Bigger
-gaps count as a removed source cut (`clipped: crosses source cut`), and so
-does any boundary the plan declares as a cut (`source_cuts`, or a `review`
-entry with a `splice` and a "Source-only skip" reason), even when the gap is
-small — a real cut under 0.2 s was found in ep4/5 plans that way.
+The script prints the flags in `work/epNNN/subs.log` and never changes timings.
+`shrunk` points at a cut or clamp in the mapping. Fix the cut or the clamp at
+the source (plan gap, override), not by stretching the cue. A proposed longer
+`end` must not overlap the next dialogue cue.
+
+Small gaps (≤ 0.2 s) between plan segments are refine-fit jitter. The pipeline
+maps a cue that crosses one through both segments and keeps its duration.
+Bigger gaps count as a removed source cut (`clipped: crosses source cut`). A
+boundary that the plan declares as a cut also counts, even when the gap is
+small. The plan declares a cut with `source_cuts`, or with a `review` entry
+that has a `splice` and a "Source-only skip" reason. That method found a real
+cut under 0.2 s in the ep4/5 plans.
 
 ## Sign timing (`sign_overrides.py`)
 
-- Detector input: video + the post-plan, pre-override synced ASS.
-  `cue_windows(before=4.0, after=4.0)` accounts for signs appearing several
-  seconds before their cue. `--cache` is shared by both tracks; `--report`
-  writes per-cue verdicts; `--apply-check` verifies the JSON matches.
-- Only clean `accept` verdicts are written. Rows marked `review`, fade edges,
-  competing clusters, or a large duration change need vision. Vision timing
-  overrides the detector (0.1 s contact sheets; take the midpoint of the
-  last-absent / first-visible frames; same for the end).
-- Rows whose shift is below the min-shift (default 0.08 s) keep base times.
-- Never re-run the detector onto an existing `--out` draft: it overwrites
-  vision-edited values. Use a different `--out` and diff.
-- Old anchor cross-check: if detected start/end differ from the previously
-  accepted draft by more than ~0.2 s, verify with vision before accepting.
-- Merge step: draft sign overrides contain only `mactitle`; merge with the
-  non-`mactitle` entries from the subtitle drafts (`smallfont`, karaoke
-  lines, etc.), dropping any superseded `mactitle` entries.
+- The detector input is the video and the synced ASS after the plan and before
+  the overrides. `cue_windows(before=4.0, after=4.0)` accounts for signs that
+  appear several seconds before their cue. `--cache` is shared by both tracks.
+  `--report` writes per-cue verdicts. `--apply-check` makes sure that the JSON
+  matches.
+- The script writes only clean `accept` verdicts. Rows with a `review` mark,
+  fade edges, competing clusters, or a large duration change need vision.
+  Vision timing overrides the detector. Use 0.1 s contact sheets and take the
+  midpoint of the last-absent and first-visible frames. Use the same method
+  for the end.
+- Rows with a shift below the min-shift (default 0.08 s) keep the base times.
+- Never re-run the detector onto an existing `--out` draft. It overwrites the
+  values that vision edited. Use a different `--out` and diff the two files.
+- Old anchor cross-check: compare the detected start and end with the
+  previously accepted draft. If a difference is more than ~0.2 s, use vision to
+  make sure of it before you accept it.
+- Merge step: the draft sign overrides contain only `mactitle`. Merge them with
+  the non-`mactitle` entries from the subtitle drafts (`smallfont`, karaoke
+  lines and other styles). Drop any superseded `mactitle` entries.
 
 ## Dialogue lift (`retime_subs.lift_dialogue_over_signs`)
 
-Runs automatically after overrides on ASS/SSA files. Pass `--no-lift` (or set
-the manifest column `subs_lift` to `0`) to skip it per episode - used when the
-group wants hardcoded title text covered instead (current policy, all episodes).
+The function runs automatically after the overrides on ASS/SSA files. Pass
+`--no-lift` (or set the manifest column `subs_lift` to `0`) to skip it for one
+episode. The group uses this option when it wants hardcoded title text covered
+instead (current policy, all episodes).
 
-With `--no-lift`, `retime_subs.raise_dialogue_layer` runs instead: every
-dialogue cue that overlaps a lower-half non-dialogue cue in time gets
-`Layer` = max overlapping other Layer + 1 (only the Layer field changes), so
-yellow dialogue draws over the white card instead of under it. Note that
-this removes libass's same-layer collision stacking for those cues, so check
-the rendered result; it also cannot make a full line that sits inside a big
-card readable (see `sign_collisions.py --dialogue-overlap`).
+With `--no-lift`, `retime_subs.raise_dialogue_layer` runs instead. Every
+dialogue cue that overlaps a lower-half non-dialogue cue in time gets `Layer` =
+max overlapping other Layer + 1 (only the Layer field changes). As a result,
+yellow dialogue draws over the white card instead of under it. Note that this
+removes the same-layer collision stacking of libass for those cues. Make sure
+that the rendered result is correct. It also cannot make a full line that sits
+inside a big card readable (see `sign_collisions.py --dialogue-overlap`).
 
 ## Visual-merge rule (standing, 2026-12-26)
 
-A merge = dialogue ink touching another **subtitle cue's** ink (a sign/card
-`mactitle`, `smallfont` or any other ASS cue), measured by
-`sign_collisions.py --dialogue-overlap` (`overlap > 0`). Text burned into the
-video is part of the plain frame and is NOT a merge - covering it is intended
-(reviewer request). Fix a merge without waiting for per-cue approval and report the
-fixed timestamps. Fix = per-cue `def2` `pos` override that moves the dialogue
-block just above the other subtitle cue (find the lowest y whose rendered
-dialogue mask does not intersect the other-cue mask). Then rebuild, re-run
-`--dialogue-overlap` (expect 0 mask intersections) and tell the user which
-timestamps to check. Other override kinds (sign timing, nowrap) still need
-confirmation. When vision-reviewing, ignore anything present in the plain
-panel and ask only about the added subtitle cues.
+A merge is dialogue ink that touches the ink of another **subtitle cue** (a
+sign/card `mactitle`, `smallfont` or any other ASS cue).
+`sign_collisions.py --dialogue-overlap` measures it (`overlap > 0`). Text
+burned into the video is part of the plain frame and is not a merge. Covering
+it is intended (reviewer request).
+
+Fix a merge without waiting for per-cue approval, and report the fixed
+timestamps. The fix is a per-cue `def2` `pos` override that moves the dialogue
+block directly above the other subtitle cue. Find the lowest y whose rendered
+dialogue mask does not intersect the other-cue mask. Then rebuild and re-run
+`--dialogue-overlap`. Expect 0 mask intersections, and tell the user which
+timestamps to check.
+
+Other override kinds (sign timing, nowrap) still need approval. When you
+review with vision, ignore anything present in the plain panel. Ask only about
+the added subtitle cues.
 
 ## Title-card sync rule (standing, 2026-12-27)
 
-Any subtitle cue that translates a burned-in title card (the series title
-style `seriestitle`, an episode title, a next-episode title) must be timed to
-the card on **both** subtitle tracks. Get start and end from the picture
-using the rule 5 method: frame-level scan + vision, midpoint of
-last-absent/first-visible for the start and last-visible/first-absent for the
-end (0.1 s contact sheets when frames are ambiguous). The cue's own `\fad`
-starts at zero opacity, so do not shift `start` back by the fade length.
-Apply as `start`/`end` in each track's override JSON (`old_start` = the
-post-plan cue time, not raw source time), regenerate from the raw ASS +
-overrides and remux (never hand-edit the synced ASS). Check every new
-episode's opening for a title card; if there is no card, leave the cue
-dropped. The sign detector defaults to `--style mactitle`; for a title card
-run it with `--style seriestitle` and/or the vision probe. Sign-timing
-confirmation (rule 4 in `PROJECT_RULES.md`) still applies unless the user has
-explicitly asked for the fix.
+Every subtitle cue that translates a burned-in title card must be timed to the
+card on **both** subtitle tracks. A title card is the series title style
+`seriestitle`, an episode title, or a next-episode title. Get the start and the
+end from the picture with the rule 5 method: a frame-level scan and vision.
+Use the midpoint of last-absent and first-visible for the start, and of
+last-visible and first-absent for the end. Use 0.1 s contact sheets when
+frames are ambiguous.
+
+The `\fad` of the cue starts at zero opacity, so do not shift `start` back by
+the fade length. Apply the times as `start`/`end` in the override JSON of each
+track (`old_start` = the post-plan cue time, not the raw source time).
+Regenerate from the raw ASS plus the overrides and remux. Never hand-edit the
+synced ASS. For each new episode, look for a title card in the opening. If
+there is no card, leave the cue dropped.
+
+The sign detector defaults to `--style mactitle`. For a title card, run it with
+`--style seriestitle`, the vision probe, or both. Sign-timing approval (rule 4
+in `PROJECT_RULES.md`) still applies unless the user explicitly asks for the
+fix.
 
 ## Dialogue-overlap scan (`sign_collisions.py --dialogue-overlap`)
 
-Finds dialogue that shares screen pixels with another subtitle cue (e.g. a
-`mactitle` card). Pairs are found by time overlap (>0.05 s) and sampled at
-start+0.1, middle and end-0.1 of the overlap. Each frame is rendered with
-the "alpha trick": every cue except the dialogue group (resp. the other
-group) gets `{\alpha&HFF&}` prepended, so the real stacked layout is
-measured. `overlap` = dilated-mask intersection (2 px); `occluded` = pixels
-of the dialogue mask where the full render looks more like the other-only
-render than the dialogue-only render (0 once the dialogue's Layer is above
-the card). `--crops DIR` writes side-by-side crops for every hit; every hit
-is a merge under the visual-merge rule above - fix it with a `def2` `pos`
-override; no vision triage (superseded 2026-12-26).
+The scan finds dialogue that shares screen pixels with another subtitle cue,
+for example a `mactitle` card. It finds pairs by time overlap (>0.05 s) and
+samples them at start+0.1, middle and end-0.1 of the overlap. The script
+renders each frame with the "alpha trick". Every cue except the dialogue group
+gets `{\alpha&HFF&}` prepended, and every cue except the other group gets the
+same prefix. In this way, the measurement uses the real stacked layout.
 
-- Dialogue = the `def2` style. Everything else is "bottom text" only when it
-  renders in the lower half: `\pos`/`\move` y at or below half of `PlayResY`,
-  an inline `\an1`-`\an3` or legacy `\a1`-`\a3`, or a style whose Alignment is
-  1-3 (default 2 when unknown).
-- Trigger: **any positive overlap** (strictly greater than 0; touching
-  endpoints do not count).
-- Unpositioned dialogue: prepend `{\an8}`.
-- Dialogue already positioned (any `\an`, legacy `\a`, `\pos(`, `\move(`):
-  only if it renders in the lower half — its `\pos`/`\move`/`\an`/legacy `\a`
-  tags are stripped (other overrides kept), its MarginL/R/V fields zeroed,
-  and `{\an8}` prepended. Upper-half positioned dialogue is left alone.
-  Trigger cues themselves are never changed.
-- Log lines to read every time: `moved N cues to top (any overlap with bottom
+`overlap` = dilated-mask intersection (2 px). `occluded` = pixels of the
+dialogue mask where the full render looks more like the other-only render than
+the dialogue-only render. It is 0 once the Layer of the dialogue is above the
+card.
+
+`--crops DIR` writes side-by-side crops for every hit. Every hit is a merge
+under the visual-merge rule above. Fix it with a `def2` `pos` override. Do not
+triage hits with vision. The earlier vision-triage step was superseded on
+2026-12-26.
+
+- Dialogue is the `def2` style. The scan treats everything else as "bottom
+  text" only when it renders in the lower half. That condition applies when
+  the `\pos`/`\move` y is at or below half of `PlayResY`. It also applies when
+  the cue has an inline `\an1`-`\an3` or legacy `\a1`-`\a3`. A style whose
+  Alignment is 1-3 also counts (default 2 when unknown).
+- Trigger: **any positive overlap** (strictly greater than 0). Touching
+  endpoints do not count.
+- For unpositioned dialogue, prepend `{\an8}`.
+- For dialogue that is already positioned (any `\an`, legacy `\a`, `\pos(`,
+  `\move(`) needs the steps below only if it renders in the lower half.
+  Strip its `\pos`/`\move`/`\an`/legacy `\a` tags and keep the other overrides.
+  Set its MarginL/R/V fields to zero and prepend `{\an8}`. Upper-half
+  positioned dialogue is left alone. The scan never changes the trigger cues
+  themselves.
+- Read these log lines every time: `moved N cues to top (any overlap with bottom
   text)`, per-cue `[style] trigger text: dialogue`, `repositioned (stripped
-  \a6)` and `also overlaps top text: ...`. The last is a check: a lifted cue
-  may now collide with top-positioned picture text; verify visually.
+  \a6)` and `also overlaps top text: ...`. The last line is a check: a lifted
+  cue can now collide with top-positioned picture text. Use vision to make
+  sure that it does not collide.
 
 ## Burned-in picture text (`pos` overrides)
 
-Text baked into the video has no ASS cue, so the lift rule cannot see it; a
-sign can sit on top of it. `sign_collisions.py` screens for that and finds a
-new y:
+Text baked into the video has no ASS cue, so the lift rule cannot see it. A
+sign can sit on top of the text. `sign_collisions.py` screens for that and
+finds a new y:
 
 ```
 # audit every cue of a style
@@ -226,29 +257,33 @@ new y:
     --fonts FONTS_DIR --cue "Planet Example" --at 299 --try-y 1050,1060,1072
 ```
 
-It renders each cue at up to three points (start+0.3, mid, end-0.3) without
-and with the subtitles: subtitle mask = pixels where the frames differ
-(per-channel sum > 60); burned-in candidates = near-white pixels (all channels
-> 195) in the lower half of the plain frame; the intersection is the collision
-count. The mask is the whole overlay visible at that timestamp (dialogue and
-other cues included), and the sampling is a heuristic: bright artwork (hair,
-uniforms, tablecloths, stars) produces hits too, dim or coloured burned-in
-text can be missed, and a zero count is a hint, not proof. Confirm every hit
-by eye across the whole cue interval, including clipping.
+The script renders each cue at up to three points (start+0.3, mid, end-0.3),
+without and with the subtitles. Subtitle mask = pixels where the frames differ
+(per-channel sum > 60). Burned-in candidates = near-white pixels (all channels
+> 195) in the lower half of the plain frame. The intersection is the collision
+count.
 
-1. Run the audit and collect the cues with `coll > 0` and those with
-   `clipped=yes` (`--crops DIR` writes plain|subtitled bottom-band strips;
-   they are included in the crop set). Fix clipping first (see "Fitting
-   inside the frame"). Run it once per subtitle track: each ASS has its own
-   text and wrapping, so a clean result on one track says nothing about the
-   other (a two-track episode had a clipped cue only on the track with the
-   longer sign text).
-2. **Vision-confirm every hit.** Only hidden caption text is a real collision.
-3. Use `--try-y y1,y2,...` (`--cue`/`--at` must select exactly one cue; `--x`
-   defaults to PlayResX / 2) to find a y with collision 0. Prefer below the
-   burned caption (gap of a few px); if there is no room below, place above
-   the caption's top row. Keep a small margin from the frame edge.
-4. Add `"pos": [x, y]` to the sign's override entry and rebuild. Produce a
+The mask is the whole overlay that is visible at that timestamp (dialogue and
+other cues included). The sampling is a heuristic: bright artwork (hair,
+uniforms, tablecloths, stars) produces hits too. Dim or coloured burned-in text
+can go missing, and a zero count is a hint, not proof. Make sure that every hit
+looks correct across the whole cue interval, including clipping.
+
+1. Run the audit and collect the cues with `coll > 0` and the cues with
+   `clipped=yes`. `--crops DIR` writes plain|subtitled bottom-band strips, and
+   the crop set includes them. Fix clipping first (see "Fitting inside the
+   frame"). Run the audit once per subtitle track. Each ASS has its own text
+   and wrapping, so a clean result on one track says nothing about the other
+   track. A two-track episode had a clipped cue only on the track with the
+   longer sign text.
+2. **Use vision to examine every hit.** Only hidden caption text is a real
+   collision.
+3. Use `--try-y y1,y2,...` to find a y with collision 0. `--cue`/`--at` must
+   select exactly one cue. `--x` defaults to PlayResX / 2. Prefer a position
+   below the burned caption (gap of a few px). If there is no room below,
+   place the cue above the top row of the caption. Keep a small margin from the
+   frame edge.
+4. Add `"pos": [x, y]` to the override entry of the sign and rebuild. Produce a
    before/after crop sheet for the user to check.
 
 ## Backups and rollback
@@ -257,18 +292,21 @@ by eye across the whole cue interval, including clipping.
 - Old synced ASS: `*.synced.nosigns.ass` (before sign overrides),
   `*.synced.old01.ass`, `old02.ass` (before later passes).
 - Old manifest with the previous column count: `local/epNNN.tsv.bak16`.
-- Delete backups only after the user confirms.
+- Delete backups only after the user approves.
 
 ## Tooling notes
 
 - Scripts that need numpy/scipy run with the AutoSync Python
   (`~/src/AutoSync/AutoSync/.venv/bin/python`).
-- Unit tests: `~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests`.
-- Long jobs (streamhash over a 3 GB file, remux) run in the background; do
-  not wait in a foreground call.
-- In `cmd | tee log`, the shell exit status is `tee`'s, not `cmd`'s.
-- The collision audit is committed as `sign_collisions.py` (audit + `--try-y`,
-  includes the `clipped` edge check). Frame tiling for timing review is
-  `contact_sheet.py` (window mode and `--edge` mode; needs Pillow).
-  Remaining one-off review helpers (per-episode crop sheets) are in
-  `~/.hermes/cache/scratch` and are ephemeral.
+- For unit tests, run
+  `~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests`.
+- Long jobs (streamhash over a 3 GB file, remux) run in the background. Do not
+  wait for them in a foreground call.
+- In `cmd | tee log`, the shell exit status is the status of `tee`, not of
+  `cmd`.
+- The repo commits the collision audit as `sign_collisions.py`. It does the
+  audit and `--try-y`, and it includes the `clipped` edge check.
+  `contact_sheet.py` does the frame tiling for timing review (window mode and
+  `--edge` mode). It needs Pillow. The remaining one-off review helpers
+  (per-episode crop sheets) live in `~/.hermes/cache/scratch` and are
+  ephemeral.

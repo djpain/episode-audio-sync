@@ -13,34 +13,36 @@ See `docs/SUBTITLE_RULES.md` for the subtitle rules that apply across episodes
 
 For each episode, the script runs these stages in order:
 
-1. `probe`: select the source audio streams.
-2. `extract`: copy the target audio stream and convert each source stream to FLAC.
-3. `sync`: run `autosync --audio-only` against the target audio.
-4. `refine`: measure the remaining timing error against the target audio.
-   Then correct the plan and render a new FLAC file.
-5. `verify`: check each synced FLAC against the target audio.
+1. `probe`: selects the source audio streams.
+2. `extract`: copies the target audio stream and converts each source stream to FLAC.
+3. `sync`: runs `autosync --audio-only` against the target audio.
+4. `refine`: measures the remaining timing error against the target audio.
+   Then the script corrects the plan and renders a new FLAC file.
+5. `verify`: compares each synced FLAC with the target audio.
    On failure, the episode stops with `NEEDS_REVIEW`.
-6. `subs`: retime an optional subtitle file to the target timeline. The
+6. `subs`: retimes an optional subtitle file to the target timeline. The
    subtitle can also come from a video file that has one text subtitle stream.
    This stage also copies an optional second subtitle and finds the fonts that
    the subtitles need.
-7. `chapters`: retime the chapters of one source file to the target timeline.
-8. `mux`: copy the target video, the audio tracks, the subtitles, the fonts
-   and the chapters into a new MKV file. A cover image is attached only when
+7. `chapters`: retimes the chapters of one source file to the target timeline.
+8. `mux`: copies the target video, the audio tracks, the subtitles, the fonts
+   and the chapters into a new MKV file. The mux adds a cover image only when
    `cover_from` is set (leave it empty for no cover).
 
 The script writes a stage marker in `work/epNNN/` after each stage. A new run
 continues from the first missing marker.
 
 At the end of `extract`, `bit_depth.py` decides each track's render depth from
-`streams.tsv` and the extracts. A track is marked 16-bit when its original
-source stream is lossy (AAC, AC3, MP3, Opus, Vorbis, plain DTS: decoded lossy
-audio has no precision below 16 bits) or when its extract's low byte is always
-zero and the target audio is also 16-bit aligned (reference-fill sections come
-from the target). Marked tracks pass `--bit-depth 16` to AutoSync on their
-`sync` and `refine` renders, which write a 16-bit FLAC with triangular dither
-instead of 24-bit. Tracks that use the low byte, tracks with a 24-bit target,
-and tracks with no scan result stay 24-bit. The decision is written to
+`streams.tsv` and the extracts. The script marks a track 16-bit when its
+original source stream is lossy (AAC, AC3, MP3, Opus, Vorbis, plain DTS).
+Decoded lossy audio has no precision below 16 bits. The script also marks a
+track 16-bit when its extract's low byte is always zero and the target audio
+is 16-bit aligned. Reference-fill sections come from the target.
+
+Marked tracks pass `--bit-depth 16` to AutoSync on their `sync` and `refine`
+renders. Those renders write a 16-bit FLAC with triangular dither instead of
+24-bit. Tracks that use the low byte, tracks with a 24-bit target, and tracks
+with no scan result stay 24-bit. The script writes the decision to
 `work/epNNN/bit_depth.tsv`.
 
 ## Requirements
@@ -124,12 +126,13 @@ episode. The columns are:
 | `subs_title` | Optional title of the first subtitle stream. Default: the source title tag or the file name. |
 | `subs_plan` | Optional plan JSON used to retime `subs` and `subs2` from their source timeline. When empty, `subs` uses the copy or `subs_ref` plan as before and `subs2` is copied. |
 | `subs_overrides` | Optional colon list of `retime_subs.py --overrides` JSON files for `subs`. Needs `subs_plan` unless `subs_ref` is not `target`. |
-| `subs2_overrides` | Optional colon list of `retime_subs.py --overrides` JSON files for `subs2`. Needs `subs_plan`; with `subs2_overrides` set, `subs2` is retimed instead of copied. |
+| `subs2_overrides` | Optional colon list of `retime_subs.py --overrides` JSON files for `subs2`. Needs `subs_plan`. With `subs2_overrides` set, `subs2` is retimed instead of copied. |
 | `subs_lift` | Optional `0` to skip the bottom-text dialogue lift for this episode (`retime_subs.py --no-lift`). Empty or `1` keeps the lift. |
 
 The trailing columns are optional (a 20th `subs_lift` column exists too). An
-old manifest with nine columns still works. Relative paths are relative to the manifest folder. The script uses
-Python to parse the manifest, so empty columns stay empty.
+old manifest with nine columns still works. Relative paths are relative to the
+manifest folder. The script uses Python to parse the manifest, so empty
+columns stay empty.
 
 Example (`episodes.tsv.example`):
 
@@ -151,13 +154,13 @@ contain a named group `(?P<ep>...)` for the episode number.
 ```
 
 The script matches the patterns against file names. A column is empty when no
-file matches or when more than one file matches. Check each row before you
-run the script. Keep your own file patterns in a local file that is not in
-this repository.
+file matches or when more than one file matches. Make sure that each row is
+correct before you run the script. Keep your own file patterns in a local file
+that is not in this repository.
 
 ## Run
 
-1. Check the manifest without running the job:
+1. Make sure that the manifest is correct. This command does not run the job:
 
 ```
 ./sync-episodes.sh --manifest episodes.tsv --dry-run
@@ -205,38 +208,43 @@ these ways:
 - If a cue starts or ends inside removed material, the script clips the cue at
   the join.
 - If a cue is fully inside removed material, the script drops the cue.
-- Gaps of 0.2 s or less between plan segments are treated as refine-fit
-  jitter, not removed material: a cue may span them and keeps its duration.
-  Larger gaps clip (log line `clipped: crosses source cut`), and so does any
-  boundary the plan declares as a cut (`source_cuts`, or a `review` entry
-  with a `splice` and a "Source-only skip" reason) regardless of gap size.
-- Dialogue cues are checked for reading time after mapping. A cue is flagged
-  when it is on screen for less than 1.0 s, faster than 20 characters per
-  second, or more than 0.15 s shorter than its source (`short`, `fast`,
-  `shrunk`). Flags are report only and printed in `work/epNNN/subs.log`; they
+- The script treats gaps of 0.2 s or less between plan segments as refine-fit
+  jitter, not removed material: a cue can span them and keeps its duration.
+  Larger gaps clip (log line `clipped: crosses source cut`). The plan can also
+  declare a boundary as a cut. That is a `source_cuts` entry, or a `review`
+  entry with a `splice` and a "Source-only skip" reason. Such a boundary clips
+  regardless of the gap size.
+- After mapping, the script calculates the reading time of each dialogue cue.
+  The script flags a cue in three cases. The cue is on screen for less than
+  1.0 s. The cue is faster than 20 characters per second. The cue is more
+  than 0.15 s shorter than its source (`short`, `fast`, `shrunk`). The flags
+  are report only and the script prints them in `work/epNNN/subs.log`. They
   never change timings. `shrunk` points at a cut in the mapping.
 
 Supported input formats are `.srt`, `.ass` and `.ssa`. The `subs` stage keeps
 the format. For `.ass` and `.ssa`, it changes the Start and End fields of
-`Dialogue:` lines. After overrides are applied it also prepends `{\an8}` to a
-`def2` dialogue cue when it overlaps any bottom text (skip this with
-`subs_lift=0` / `--no-lift`, which instead raises the dialogue Layer
-above every lower-half cue it overlaps): any other cue drawn in
-the lower half of the frame (`\pos`/`\move` y at or below half of
-`PlayResY`, an inline `\an1`-`\an3`/`\a1`-`\a3`, or a bottom-aligned
-style). Any positive overlap counts. Dialogue that is already positioned in
-the lower half has its `\pos`/`\move`/`\an`/legacy `\a` tags stripped (and
-its margin fields zeroed) before the `{\an8}` is added; dialogue placed in
-the upper half keeps its placement; sign cues themselves are never changed.
-The log flags a lifted cue that also overlaps top-positioned text. All other
-lines stay byte-for-byte the same.
+`Dialogue:` lines.
+
+After the script applies the overrides, it also prepends `{\an8}` to a `def2`
+dialogue cue when the cue overlaps any bottom text. To skip this, use
+`subs_lift=0` / `--no-lift`. That option instead raises the dialogue Layer
+above every lower-half cue that it overlaps. Bottom text is any other cue that
+the script draws in the lower half of the frame (`\pos`/`\move` y at or below
+half of `PlayResY`, an inline `\an1`-`\an3`/`\a1`-`\a3`, or a bottom-aligned
+style). Any positive overlap counts.
+
+Before the script adds the `{\an8}`, it strips `\pos`/`\move`/`\an`/legacy `\a`
+tags from dialogue that is already in the lower half. It also zeroes the
+margin fields. Dialogue in the upper half keeps its placement. The script
+never changes sign cues themselves. The log flags a lifted cue that also
+overlaps top-positioned text. All other lines stay byte-for-byte the same.
 
 The mux copies the source subtitle stream's own title and language tags when
 it has them. Otherwise it uses the subtitle file name and `eng`. The first
 subtitle stream has default disposition.
 
 Set `subs2` to add a second subtitle file. It must already be timed to the
-target; the script copies it unchanged. Use `subs2_title` for its title
+target. The script copies it unchanged. Use `subs2_title` for its title
 (default: the file name). If it is an ASS file with a `Video File:` line in
 `[Aegisub Project Garbage]`, the name must be the target file name. When it is
 not, the episode stops with `NEEDS_REVIEW`.
@@ -246,32 +254,34 @@ not, the episode stops with `NEEDS_REVIEW`.
 The three trailing columns make the `subs` stage retime raw source subtitle
 files and apply override files itself:
 
-- `subs_plan` is a plan JSON. When set, `subs` and `subs2` are treated as raw
-  source-timeline files and both are retimed through `retime_subs.py` with that
-  plan, even when `subs_ref` is `target`. `subs2` is no longer copied.
+- `subs_plan` is a plan JSON. When this column is set, the script treats
+  `subs` and `subs2` as raw source-timeline files. It retimes both through
+  `retime_subs.py` with that plan, even when `subs_ref` is `target`. The
+  script no longer copies `subs2`.
 - `subs_overrides` and `subs2_overrides` are colon lists of override JSON files
-  (the `--overrides` format from `retime_subs.py`). One list entry per file;
-  repeat `--overrides` in order.
-- `subs_lift` = `0` passes `--no-lift` to both retime calls: dialogue keeps
-  its source placement (no `{\an8}` prepended, positional tags kept) and the
-  Layer of every dialogue cue that overlaps lower-half text is raised above
-  it (so the yellow dialogue draws on top of the sign/translation).
-- With `subs_overrides` set and `subs_plan` empty, `subs` uses the existing
+  (the `--overrides` format from `retime_subs.py`). One list entry for each
+  file. Repeat `--overrides` in order.
+- `subs_lift` = `0` passes `--no-lift` to both retime calls. Dialogue keeps its
+  source placement (the script prepends no `{\an8}` and keeps positional tags).
+  The script raises the Layer of every dialogue cue that overlaps lower-half
+  text above it, so the yellow dialogue draws on top of the sign/translation.
+- If `subs_overrides` is set and `subs_plan` is empty, `subs` uses the existing
   `subs_ref` plan (`fix_<label>/plan.json`). That needs `subs_ref` to be a
-  source, not `target`; `subs2_overrides` always needs `subs_plan`.
+  source, not `target`. `subs2_overrides` always needs `subs_plan`.
 - Leave the columns empty to keep the copy behaviour. A missing plan or
   override file stops the `subs` stage with a log line and writes no subtitle
   output.
 - When any of these columns is set and any input (subtitle source, plan or
   override) is newer than `.subs.done`, the next run removes `.subs.done` and
-  `.mux.done` and redoes the subs and mux stages. Switching to an older file
-  or removing an override is not detected by the timestamp check; in that
-  case remove the markers by hand.
+  `.mux.done` and redoes the subs and mux stages. The timestamp check does not
+  detect a switch to an older file or the removal of an override. In that
+  case, remove the markers by hand.
 
 ### Sign timing detector (sign_overrides.py)
 
 `sign_overrides.py` finds when a burned-in sign is actually on screen and
-writes timing overrides for its `mactitle` cue (run with the AutoSync Python):
+writes timing overrides for its `mactitle` cue. Run it with the AutoSync
+Python:
 
 ```
 ~/src/AutoSync/AutoSync/.venv/bin/python sign_overrides.py VIDEO ASS \
@@ -280,12 +290,13 @@ writes timing overrides for its `mactitle` cue (run with the AutoSync Python):
 
 `ASS` is the post-plan, pre-override synced subtitle. The detector compares
 each cue's window against bright picture activity in the video and emits
-`accept` or `review` verdicts; only clean `accept` rows are written, and
-every other row is checked by eye with `contact_sheet.py` or a 0.1 s edge
-sheet. Shifts below `--min-shift` (default 0.08 s) are left at base times.
-Never point `--out` at an existing draft: a rerun overwrites vision-edited
-values — write a new draft and diff. See `docs/SUBTITLE_RULES.md` for the
-full procedure.
+`accept` or `review` verdicts. It writes only clean `accept` rows. Shifts below
+`--min-shift` (default 0.08 s) stay at base times.
+
+Use your eye on every other row, with `contact_sheet.py` or a 0.1 s edge
+sheet. Never point `--out` at an existing draft. A rerun overwrites
+vision-edited values. Write a new draft and diff. See `docs/SUBTITLE_RULES.md`
+for the full procedure.
 
 ### Burned-in picture text (sign_collisions.py)
 
@@ -302,23 +313,27 @@ override:
     --fonts work/epNNN/fonts --cue "Planet Example" --at 299 --try-y 1050,1060,1072
 ```
 
-Each cue is rendered without and with the subtitles at up to three points
-(start+0.3, mid, end-0.3) and the maximum collision count is reported. The
+The script renders each cue without and with the subtitles at up to three
+points (start+0.3, mid, end-0.3). It reports the maximum collision count. The
 mask covers the whole overlay visible at that time (dialogue and other cues
 included). It is a screen, not a text detector: bright artwork gives false
-hits and dim or coloured text can be missed. The audit also reports
-`clipped=yes` when any subtitle band touches the frame edge (row 0 or the
-last row) at any sample — a sign that is cut off or wraps off the bottom;
-fix it with a `nowrap` or `pos` override. Confirm every hit by eye and check
-the whole cue interval and clipping, not just the count. Run the audit once
-per subtitle track: each ASS has its own text and wrapping, so a clean result
-on one track says nothing about the other. See `docs/SUBTITLE_RULES.md` for
-the procedure and the override format.
+hits and dim or coloured text can be missed.
+
+The audit also reports `clipped=yes` when any subtitle band touches the frame
+edge (row 0 or the last row) at any sample. That is a sign that is cut off or
+wraps off the bottom. Fix it with a `nowrap` or `pos` override. Look at every
+hit with your eye. Also look at the whole cue interval and at the clipping,
+not only the count.
+
+Run the audit once per subtitle track: each ASS has its own text and wrapping,
+so a clean result on one track says nothing about the other. See
+`docs/SUBTITLE_RULES.md` for the procedure and the override format.
 
 ### Contact sheets for timing review (contact_sheet.py)
 
-`contact_sheet.py` tiles frames' bottom band with the timestamp in each cell;
-use it to check sign/credit edge timing with `visual_check.py` or by eye:
+`contact_sheet.py` tiles the bottom band of frames and writes the timestamp in
+each cell. Use it to make sure that sign or credit edge timing is correct, by
+eye or with `visual_check.py`:
 
 ```
 # window scan: one cell per --step seconds (default 0.1)
@@ -328,8 +343,9 @@ contact_sheet.py VIDEO T0 T1 OUT.png [--step 0.1] [--cols 3] [--band 0.4]
 contact_sheet.py VIDEO START END OUT.png --edge [--cols 4]
 ```
 
-The crop band is a fraction of frame height (default bottom 0.4) and each
-cell is scaled to `--width 720`. Needs Pillow (same as `visual_check.py`).
+The crop band is a fraction of frame height (default bottom 0.4) and the
+script scales each cell to `--width 720`. Needs Pillow (same as
+`visual_check.py`).
 
 ### Fonts
 
@@ -339,28 +355,29 @@ subtitle source stay as they are. For each family that is still missing, the
 script searches the `font_dirs` folders in order and copies every file of that
 family from the first folder that has one. It writes the list to
 `work/epNNN/fonts.tsv` and attaches each file to the MKV. When a family is not
-found, the episode fails; the player does not fall back to a default font.
+found, the episode fails. The player does not fall back to a default font.
 
 ### Cover
 
 Set `cover_from` to add a cover image. Use `src1`, `src2` or `target` to take
-the attached picture stream of that file, or give a path to an image file.
-The image is added as an attachment, not as a video track. Leave `cover_from`
-empty for no cover image: outputs carry only the subtitle font attachments
-(the current episodes 1-5 ship without a cover).
+the attached picture stream of that file, or give a path to an image file. The
+mux adds the image as an attachment, not as a video track. Leave `cover_from`
+empty for no cover image. In that case the outputs carry only the subtitle font
+attachments (the current episodes 1-5 ship without a cover).
 
 ## Audio titles and chapters
 
 The mux copies each source stream's own title and language tag into the
 output. If a source stream has no title, the script uses `<description>
 (synced)`. If it has no language, the script uses `jpn`. The target audio
-stream keeps its own title if it has one; otherwise it uses `<target file
-name> original audio`.
+stream keeps its own title if it has one. If it has no title, the script uses
+`<target file name>
+original audio`.
 
 Use `audio_order` to set the output audio track order. The tokens are `target`,
 a stream label from `work/epNNN/streams.tsv`, or a label prefix such as `src1`.
 Every audio track must appear exactly once. The first audio track has default
-disposition; the other audio tracks do not. Without `audio_order`, the target
+disposition. The other audio tracks do not. Without `audio_order`, the target
 audio comes first and then the synced tracks.
 
 Use `audio_titles` to set output titles. It is a semicolon list of
@@ -395,8 +412,8 @@ in `work/epNNN/verify.json` and `work/epNNN/fix_*/refine.txt`.
 with a local Whisper model and reports how dialogue cue starts line up with
 speech onsets. It is a report only and is not part of the pipeline gate.
 
-Setup once, in its own venv (Python 3.12; downloads the Whisper model to the
-Hugging Face cache):
+Set it up once in its own venv. Use Python 3.12. The setup downloads the
+Whisper model to the Hugging Face cache:
 
 ```
 uv venv --python 3.12 .venv-whisper
@@ -414,9 +431,10 @@ Run:
   --report work/ep002/subtitle_verify_ca.json
 ```
 
-The transcript is cached with the audio SHA-256 and model name. A cue start is
-matched to the nearest utterance onset (word start after at least 0.3 s of
-silence, or VAD segment start) within 1.5 s. Offset = cue start - onset:
+The script caches the transcript with the audio SHA-256 and model name. The
+script matches a cue start to the nearest utterance onset within 1.5 s. The
+onset is a word start after at least 0.3 s of silence, or a VAD segment
+start. Offset = cue start - onset:
 negative means the cue starts before the speech. The report also lists
 unmatched cues and Whisper speech of 1 s or longer with no cue.
 
@@ -441,36 +459,45 @@ venv, on the original subtitle file and the synced audio:
   --overrides-out local/ep002_subs_sub2_overrides.draft.json
 ```
 
-With `--whisper-cache` it first loads the cached Whisper transcript (the
-`verify_subs.py` cache, recomputed only when stale) and fits a coarse
-alignment of cue starts to Whisper utterance starts (low-confidence segments
-skipped; `--exclude START-END` drops music chapters). It then takes speech
-segment starts from Silero VAD (threshold 0.5), matches each dialogue cue (not
-`\pos` / `\a6` sign cues) to the nearest onset within 1.5 s, fits
-`onset = A + K * source_start` with a robust Theil-Sen line and outlier
-rejection, and proposes extra pieces where the residuals are large: one per
-chapter (for example the next-episode preview) and rolling-window runs. Each
-boundary goes in the largest gap between cue starts near the change. Finally
-it shifts the whole plan so the median (cue start - Whisper onset) equals
-`--baseline-ms` (default 190 ms, the accepted ep1/ep2 baseline); the shift is
-printed and recorded in the plan `note`. Without `--whisper-cache` the fit is
-VAD-only and no baseline shift is applied. Whisper timestamps are not used
-for song lyrics (see `song_overrides.py`). The script prints the before/after
-residuals and per-chapter medians.
+With `--whisper-cache`, the script first loads the cached Whisper transcript
+(the `verify_subs.py` cache, which the script recomputes only when it is
+stale). Then it fits a coarse alignment of cue starts to Whisper utterance
+starts. The script skips low-confidence segments. The `--exclude START-END`
+option drops music chapters.
+
+Then the script takes speech segment starts from Silero VAD (threshold 0.5).
+It matches each dialogue cue (not `\pos` / `\a6` sign cues) to the nearest
+onset within 1.5 s.
+
+The script fits `onset = A + K * source_start` with a robust Theil-Sen line and
+outlier rejection. It also proposes extra pieces where the residuals are
+large: one per chapter (for example the next-episode preview) and
+rolling-window runs. Each boundary goes in the largest gap between cue starts
+near the change. Finally the script shifts the whole plan so the median (cue
+start - Whisper onset) equals `--baseline-ms` (default 190 ms, the accepted
+ep1/ep2 baseline). The script prints the shift and records it in the plan
+`note`.
+
+Without `--whisper-cache` the fit is VAD-only and the script applies no
+baseline shift. The script does not use Whisper timestamps for song lyrics
+(see `song_overrides.py`). The script prints the before/after residuals and
+per-chapter medians.
 
 The plan is a proposal, not a guarantee. Signs, title cards and captions are
-picture-timed and are not fitted; time them with `sign_overrides.py`, check
-edges with `contact_sheet.py`, and check for overlap with burned-in picture
-text or frame-edge clipping with `sign_collisions.py`. `--overrides-out`
-writes a draft list of cues that are still off by 0.35 s or more. Keep only
-the entries you have checked in the real overrides file.
+picture-timed and are not part of the fit. Time them with `sign_overrides.py`.
+Make sure that their edges have the correct time with `contact_sheet.py`. Use
+`sign_collisions.py` to find overlap with burned-in picture text or frame-edge
+clipping. `--overrides-out` writes a draft list of cues that are still off by
+0.35 s or more. Keep only the entries that you reviewed in the real overrides
+file.
 
 ### Manual timing overrides (--overrides)
 
-`retime_subs.py` accepts `--overrides FILE.json` (repeatable; several files
-are applied in order) to patch single cues after the plan is applied. Each
-entry has a `style`, a `text` substring of the cue, the post-plan `old_start`
-and optional `start` / `end` / `pos` / `nowrap`:
+`retime_subs.py` accepts `--overrides FILE.json` to patch single cues after
+the plan is applied. The option is repeatable. The script applies several
+files in order.
+Each entry has a `style`, a `text` substring of the cue, the post-plan
+`old_start` and optional `start` / `end` / `pos` / `nowrap`:
 
 ```
 {"style": "def2", "text": "Planet Example", "old_start": 22.07,
@@ -482,17 +509,19 @@ and optional `start` / `end` / `pos` / `nowrap`:
 ```
 
 Every entry must match exactly one cue, or the run fails. Timing overrides
-change only the Start/End fields; `pos` changes the cue's placement tags and
+change only the Start/End fields. `pos` changes the cue's placement tags, and
 `nowrap: true` prepends `{\q2}`. Text, styles, BOM and line endings stay the
 same. `old_start` is in the post-plan timeline, so an overrides file belongs
-to its plan. `pos` (`[x,y]` or `"x,y"`) forces the cue's anchor: an existing
-`\pos`/`\move` is removed (other overrides, including `\an`/legacy `\a`
-alignment, are kept) and `{\pos(x,y)}` is prepended. It is used to keep a
-sign off text burned into the picture, which has no ASS cue and cannot be
-detected from the subtitle file alone. `nowrap` (`\q2`, line breaks only at
-explicit `\N`) stops libass wrapping a long one-line sign at the margins
-into a second line that falls off the bottom of the frame; an existing `\q`
-tag is replaced.
+to its plan.
+
+`pos` (`[x,y]` or `"x,y"`) forces the cue's anchor. The script removes an
+existing `\pos`/`\move` (other overrides, including `\an`/legacy `\a`
+alignment, are kept) and prepends `{\pos(x,y)}`. Use it to keep a sign off
+text burned into the picture, which has no ASS cue and cannot be detected
+from the subtitle file alone. `nowrap` (`\q2`, line breaks only at explicit
+`\N`) stops libass from wrapping a long one-line sign at the margins into a
+second line that falls off the bottom of the frame. The tag replaces an
+existing `\q` tag.
 
 ### Song lyric overrides (song_overrides.py)
 
@@ -512,11 +541,12 @@ reference. Run `song_overrides.py` with the AutoSync Python (numpy/scipy):
 ```
 
 It samples the lag between the two audio tracks with `verify_sync.lag_at`
-across the reference lyric span, fits `lag(t) = slope * t + intercept`, and
-maps the reference cue times onto this episode's timeline. Cues pair in order
-and must match by text prefix; pass the reference subtitle file with the same
-translation. The result is a normal overrides file; pass it with
-`retime_subs.py --overrides` (alongside any manual overrides file). If the
+across the reference lyric span. Then it fits `lag(t) = slope * t + intercept`
+and maps the reference cue times onto this episode's timeline.
+
+Cues pair in order and must match by text prefix. Pass the reference subtitle
+file with the same translation. The result is a normal overrides file. Pass it
+with `retime_subs.py --overrides` (alongside any manual overrides file). If the
 song occurs at a different timeline offset than the reference episode, raise
 `--max-shift` so `lag_at` can find it (ep005 was about +90 s from ep002 and
 needed `--max-shift 120`).
@@ -546,9 +576,9 @@ the source files or the plan.
   exists.
 - The source speed differs per episode. The script measures it and does not
   assume a value.
-- Font matching uses the fontconfig family name. A family with a style that
-  is not in the folder still gets the faces that are there; the player can
-  make a synthetic bold or italic.
+- Font matching uses the fontconfig family name. A family with a style that is
+  not in the folder still gets the faces that are there. The player can make a
+  synthetic bold or italic.
 
 ## Tests
 
@@ -562,20 +592,20 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
 
 - 40 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
   joins, cuts, dropped cues, clamping, tiny plan-gap jitter vs real cut vs
-  declared cut, `--no-lift` (dialogue Layer raised above overlapping bottom
-  text), SRT
-  numbering/renumbering, ASS preservation, `Video File:` header rewrite,
-  overrides (timing, `pos`, `nowrap`, BOM/CRLF, repeatable CLI), bottom-text
-  top lift (any overlap, positioned lower-half dialogue repositioned, top-half
-  untouched, SRT skip), reading-time flags and small/large source overlaps.
+  declared cut, `--no-lift` (the script raises the dialogue Layer above
+  overlapping bottom text), SRT numbering/renumbering, ASS preservation,
+  `Video File:` header rewrite, overrides (timing, `pos`, `nowrap`, BOM/CRLF,
+  repeatable CLI), bottom-text top lift (any overlap, positioned lower-half
+  dialogue repositioned, top-half untouched, SRT skip), reading-time flags and
+  small/large source overlaps.
 - 3 tests for `refine_plan.py`: constant lag, speed drift and step split.
 - 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
   clamping at both ends, snapping in removed material, chapter ends and
   ffmetadata output.
-- 8 tests for `resolve_fonts.py`: ASS style and `\fn` families in order,
-  plain text subtitles, folder order, copying every face of a family, the
-  unresolved family error, the unchanged list when no font is missing, and
-  italic-face detection/copying.
+- 8 tests for `resolve_fonts.py`: ASS style and `\fn` families in order, plain
+  text subtitles, folder order, copying every face of a family, the unresolved
+  family error, the unchanged list when no font is missing, and italic-face
+  detection/copying.
 - 4 tests for `bit_depth.py`: 16-bit vs 24-bit detection (including a 24-bit
   container whose samples are only 16-bit aligned), a lossy AAC source that
   stays 16 despite a full-precision extract, a 24-bit target forcing 24-bit,
@@ -594,9 +624,9 @@ Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
   copy, plan+overrides retime on both tracks, overrides without a plan,
   missing plan/override failure and no partial output, and marker
   invalidation when an input file changes.
-- 7 tests for `fit_subs.py`: cue parsing, robust linear fit, plan/mapper
-  agreement, chapter-shift detection, Whisper onset filtering, baseline shift
-  and `--chapters` range parsing.
+- 7 tests for `fit_subs.py`: cue parsing, robust linear fit, plan/mapper agreement,
+  chapter-shift detection, Whisper onset filtering, baseline shift and
+  `--chapters` range parsing.
 - 6 tests for `song_overrides.py`: lag fit and minimum points, time mapping,
   override pairing and count/text mismatch errors.
 - 6 tests for `verify_subs.py`: cue filtering, utterance onsets (gaps, pauses,
