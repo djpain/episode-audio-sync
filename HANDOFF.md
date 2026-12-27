@@ -299,3 +299,15 @@ User preferences (seen so far, applies to every episode):
   final. Every earlier `.prev*` backup name in this file is historical.
 - **Episode 6**: not started. No `ep6/` folder, no `local/ep006*` manifest or
   overrides on disk as of 2026-12-27; inputs must be staged first.
+
+- **No cover image in outputs (2026-12-27, user)**: the `cover.jpg` attachment was
+  removed from all five episode MKVs and must not be copied again.
+  `cover_from` is left empty in every `local/ep00N.tsv` (mux attaches a cover
+  only when `cover_from` is set; an empty column is safe — the manifest is
+  parsed by Python, so empty fields do not shift the later columns). `work/ep00N/cover.jpg`
+  deleted. ep1-5 rebuilt from `.mux.done` only (subs untouched): every output
+  now has 10 font attachments and no image attachment; video, audio and both
+  subtitle tracks byte-equal to the previous build; 1 chapter; tracks and
+  default flags unchanged. Backups: `.prev9`. `episodes.tsv.example` and
+  README now show `cover_from` empty as the default; the two movie
+  outputs never had a cover. Future episodes: leave `cover_from` empty.

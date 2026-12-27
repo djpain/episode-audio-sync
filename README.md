@@ -25,8 +25,9 @@ For each episode, the script runs these stages in order:
    This stage also copies an optional second subtitle and finds the fonts that
    the subtitles need.
 7. `chapters`: retime the chapters of one source file to the target timeline.
-8. `mux`: copy the target video, the audio tracks, the subtitles, the fonts,
-   the cover image and the chapters into a new MKV file.
+8. `mux`: copy the target video, the audio tracks, the subtitles, the fonts
+   and the chapters into a new MKV file. A cover image is attached only when
+   `cover_from` is set (leave it empty for no cover).
 
 The script writes a stage marker in `work/epNNN/` after each stage. A new run
 continues from the first missing marker.
@@ -118,7 +119,7 @@ episode. The columns are:
 | `subs2_title` | Title of the second subtitle stream. Default: the file name. |
 | `audio_order` | Optional comma list of output audio tracks: `target`, a stream label or a label prefix. Example: `src1,target,src2`. Leave empty for `target` then all synced tracks. |
 | `audio_titles` | Optional semicolon list of title changes: `token=title`. A token is `target` or a stream label. |
-| `cover_from` | Optional cover image: `target`, `src1`, `src2` or an image path. A media file gives its attached picture. |
+| `cover_from` | Optional cover image: `target`, `src1`, `src2` or an image path. A media file gives its attached picture. Leave empty for no cover image (the current episodes ship without one). |
 | `font_dirs` | Optional colon list of folders with extra fonts for the subtitles. |
 | `subs_title` | Optional title of the first subtitle stream. Default: the source title tag or the file name. |
 | `subs_plan` | Optional plan JSON used to retime `subs` and `subs2` from their source timeline. When empty, `subs` uses the copy or `subs_ref` plan as before and `subs2` is copied. |
@@ -344,7 +345,9 @@ found, the episode fails; the player does not fall back to a default font.
 
 Set `cover_from` to add a cover image. Use `src1`, `src2` or `target` to take
 the attached picture stream of that file, or give a path to an image file.
-The image is added as an attachment, not as a video track.
+The image is added as an attachment, not as a video track. Leave `cover_from`
+empty for no cover image: outputs carry only the subtitle font attachments
+(the current episodes 1-5 ship without a cover).
 
 ## Audio titles and chapters
 
