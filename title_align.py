@@ -82,8 +82,15 @@ def frame(video, t):
     return im
 
 
-def text_blocks(im, thr=200, minrowfrac=0.02, gap=12, minw=20):
-    """Row-block bboxes (x0, x1, y0, y1) of bright text in a frame."""
+def text_blocks(im, thr=200, minrowfrac=0.02, gap=12, minw=20, colgap=40,
+                minrun=20, minpix=40):
+    """Row-block bboxes (x0, x1, y0, y1) of bright text in a frame.
+
+    Inside a row block the bright columns are split into runs; runs narrower
+    than ``minrun`` px or with fewer than ``minpix`` lit pixels are dropped
+    (stray stars in dark frames would otherwise stretch the bbox).  Runs
+    separated by up to ``colgap`` px stay one block (Japanese word spacing).
+    """
     h, w = im.shape
     m = im >= thr
     rows = np.where(m.sum(1) >= minrowfrac * w)[0]
@@ -102,7 +109,19 @@ def text_blocks(im, thr=200, minrowfrac=0.02, gap=12, minw=20):
         cols = np.where(m[a:b + 1].sum(0) >= 2)[0]
         if len(cols) < minw:
             continue
-        out.append((int(cols[0]), int(cols[-1]), int(a), int(b)))
+        runs = []
+        rs = rp = cols[0]
+        for c in cols[1:]:
+            if c - rp > colgap:
+                runs.append((rs, rp))
+                rs = c
+            rp = c
+        runs.append((rs, rp))
+        keep = [(x0, x1) for x0, x1 in runs
+                if x1 - x0 + 1 >= minrun and m[a:b + 1, x0:x1 + 1].sum() >= minpix]
+        if not keep:
+            continue
+        out.append((int(keep[0][0]), int(keep[-1][1]), int(a), int(b)))
     return out
 
 
@@ -145,10 +164,12 @@ def main():
         im = frame(a.video, t)
         blocks = text_blocks(im, a.thr)
         mp = POS_XY.search(c['raw'])
-        y = float(mp.group(2)) if mp else (im.shape[0] if not blocks else blocks[0][3])
+        h = im.shape[0]
+        y = float(mp.group(2)) if mp else (blocks[0][3] * res_y / h if blocks else res_y)
+        y_px = y * h / res_y
         if blocks:
             # the Japanese block nearest the cue's own anchor line
-            blk = min(blocks, key=lambda b: abs(b[3] - y) if y else abs(b[2]))
+            blk = min(blocks, key=lambda b: abs(b[3] - y_px))
             cx = (blk[0] + blk[1]) / 2.0 * res_x / im.shape[1]
         else:
             blk = None
