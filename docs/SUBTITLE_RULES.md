@@ -98,9 +98,13 @@ the Japanese text", covering "title cards and sign captions").
   card) and sign captions (`mactitle` on-screen signs). Ordinary dialogue keeps
   the centre column. ED credits/other credit styles keep their layout.
 - x = horizontal centre of the burned Japanese text block, measured on the
-  plain frame at the cue midpoint (row-block bbox: threshold luma >= 200, rows
-  with >= 2% of width bright pixels, columns with >= 2 px, min 20 px wide —
-  `title_align.py`). Scale frame pixels to PlayResX (`x = px * PlayResX / W`).
+  plain frame at the cue midpoint (`title_align.py` row-block bbox): threshold
+  luma >= 200; rows with >= 2% of width bright pixels group into blocks;
+  within a block a column counts only if lit on >= 8% of the block rows
+  (star columns dropped), columns split into runs at >40 px gaps, runs
+  narrower than 20 px or with <40 lit pixels dropped. The cue's own y is
+  scaled to frame rows before picking the block. Scale frame pixels to
+  PlayResX (`x = px * PlayResX / W`).
 - y is unchanged; the cue keeps its existing y (a `pos` override only rewrites
   x).
 - Deadband: |x - PlayResX/2| <= 4 px keeps the default centre.
