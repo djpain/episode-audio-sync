@@ -791,9 +791,11 @@ def convert(raw, suffix, mapper, overrides=None, video_file=None, return_lifted=
         out, report = retime_ass(text, mapper)
         if not lift:
             out, reverted = strip_dialogue_top_alignment(out)
+        # centre the default column first; explicit pos overrides run after
+        # this and keep their x (Japanese-text alignment rule 2026-12-27)
+        out = centre_cue_x(out)
         if overrides:
             out = apply_overrides(out, overrides)
-        out = centre_cue_x(out)
         if lift:
             out, lifted = lift_dialogue_over_signs(out)
         else:

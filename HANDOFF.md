@@ -364,9 +364,23 @@ User preferences (seen so far, applies to every episode):
   user's request. ep1-5 are final. Every earlier `.prev*` backup name in this
   file is historical.
 
-  Shipped ep1-5 stay frozen after the 2026-12-27 no-top strip (user: "leave
-  ep1-5 alone. They have already shipped"): ep1 sub1 0:14:10.28 (a dialogue line) is still top-aligned in the shipped file, so a rerun of
-  ep1 would differ from shipped by that one cue. Do not rebuild ep1-5.
+  HISTORICAL: ep1-5 were frozen after the 2026-12-27 no-top strip (user: "leave
+  ep1-5 alone. They have already shipped"). The freeze is LIFTED on
+  2026-12-27 for the Japanese-text alignment redo (user: "re do episodes 1-8
+  even the locked ones"). ep1 sub1 0:14:10.28 (a dialogue line) is still top-aligned in the shipped file, so a rerun differs from
+  shipped by that one cue (the no-top strip will now also change it).
+
+- **Japanese-text alignment rule (2026-12-27, standing)**: a subtitle cue that
+  translates burned-in Japanese text is centred centre-to-centre on that
+  Japanese text (not the frame midline) — title cards (episode-title card,
+  `seriestitle`, next-episode title/badge, preview card) and sign captions
+  (`mactitle`), both tracks, all episodes. Ordinary dialogue keeps
+  PlayResX/2. x = measured centre of the Japanese text block; y unchanged;
+  deadband 4 px; clamp inside frame. Code: `retime_subs.convert` now runs
+  `centre_cue_x` BEFORE `apply_overrides` so an explicit `pos` x is kept;
+  `sign_overrides.py` emits `pos` x from the matched event bbox;
+  `title_align.py` measures title cards. Docs: docs/SUBTITLE_RULES.md
+  "Japanese-text alignment rule", PROJECT_RULES rule 13.
 - **Episode 6 (shipped 2026-12-27)**: inputs in `DATA/ep6/`:
   `target.mkv` (target), `src1.mkv`
   (src1), `src2.mkv` (src2; first staging was zero-filled from

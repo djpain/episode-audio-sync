@@ -574,6 +574,19 @@ class CentreCueXTest(unittest.TestCase):
         out = rs.centre_cue_x(out)
         self.assertIn('{\\pos(720,821)}{\\a6}Dialogue off centre', out)
 
+    def test_convert_keeps_override_pos_x(self):
+        # Japanese-text alignment rule (2026-12-27): an override pos runs after
+        # centre_cue_x, so an off-centre x survives the build.
+        plan = {'segments': [{'kind': 'audio', 'target_start': 0.0,
+                              'target_end': 20.0, 'source_start': 0.0, 'speed': 1.0}]}
+        data, _ = rs.convert(self.ASS.encode(), '.ass', rs.Mapper(plan),
+                             overrides=[{'style': 'mactitle', 'text': 'Sign card',
+                                         'old_start': 13.0, 'pos': [434, 978.75]}],
+                             lift=False)
+        out = data.decode('utf-8-sig')
+        self.assertIn('{\\pos(434,978.75)}Sign card', out)
+        self.assertIn('{\\pos(720,978.75)}Centred card', out)
+
 
 class StripTopDialogueTest(unittest.TestCase):
     ASS = (

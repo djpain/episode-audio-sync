@@ -309,6 +309,17 @@ each cue's window against bright picture activity in the video and emits
 `accept` or `review` verdicts. It writes only clean `accept` rows. Shifts below
 `--min-shift` (default 0.08 s) stay at base times.
 
+For an `accept` row the draft also carries a `pos` entry (Japanese-text
+alignment rule, 2026-12-27, `docs/SUBTITLE_RULES.md`): x = the centre of the
+matched caption block (`signs_detect` x0/x1, scaled from the 720-wide detector
+to PlayResX), y = the cue's current anchor (its `\pos`, else the style's bottom
+anchor `PlayResY - MarginV`). A `pos`-only entry is written when the timing
+shift is within `--min-shift` but the x is more than 4 px off centre.
+`title_align.py VIDEO ASS --out FILE` does the same for title cards
+(`Karaoke Translation op`, `seriestitle`, a `TITLE:` name, a top-half `mactitle`
+title, the preview card): it measures the row-block bbox of the burned
+Japanese block on the plain frame at the cue midpoint.
+
 Use your eye on every other row, with `contact_sheet.py` or a 0.1 s edge
 sheet. Never point `--out` at an existing draft. A rerun overwrites
 vision-edited values. Write a new draft and diff. See `docs/SUBTITLE_RULES.md`

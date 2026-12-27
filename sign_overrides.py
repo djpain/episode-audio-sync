@@ -174,17 +174,80 @@ def cue_status(cues, events, matches, max_shift=MAX_SHIFT):
     return out
 
 
-def build_overrides(cues, verdicts, min_shift=0.05):
+POS_XY_TAG = re.compile(r'\\pos\(\s*[-\d.]+\s*,\s*([-\d.]+)\s*\)')
+
+
+def _cue_y(cue, style_y=None):
+    """Current y anchor of a cue: its own \\pos, else the style's anchor."""
+    m = POS_XY_TAG.search(cue.get('raw', ''))
+    if m:
+        return float(m.group(1))
+    if style_y:
+        return style_y.get(cue['style'])
+    return None
+
+
+def style_anchor_y(text):
+    """Bottom-centre anchor y for each style that has no \\pos (alignment 1-3).
+
+    Only the bottom-centre alignment (2) is meaningful here.  Returns
+    {style: PlayResY - MarginV}."""
+    out = {}
+    res_y = None
+    fields = None
+    for line in text.splitlines():
+        low = line.strip().lower()
+        if low.startswith('playresy:'):
+            try:
+                res_y = float(line.split(':', 1)[1])
+            except ValueError:
+                pass
+        elif low.startswith('format:') and 'alignment' in low:
+            fields = [x.strip().lower() for x in line.split(':', 1)[1].split(',')]
+        elif low.startswith('style:') and fields:
+            parts = line.split(':', 1)[1].split(',')
+            if len(parts) < len(fields):
+                continue
+            d = dict(zip(fields, [p.strip() for p in parts]))
+            try:
+                align = int(d.get('alignment', 2))
+                mv = float(d.get('marginv', 0))
+            except ValueError:
+                continue
+            if align == 2 and res_y is not None:
+                out[d.get('name', '').lower()] = res_y - mv
+    return out
+
+
+def build_overrides(cues, verdicts, min_shift=0.05, events=None, playres_x=1440.0,
+                    deadband=4.0, style_y=None):
+    """Build override entries from accepted verdicts.
+
+    When ``events`` is given, a pos override centres the cue on the matched
+    event's Japanese text block (centre-to-centre rule 2026-12-27): the event
+    bbox is in the 720-wide detector scale.  y is the cue's current anchor.
+    """
     ov = []
     for v in verdicts:
         if v['status'] != 'accept' or v.get('start') is None:
             continue
-        if max(abs(v['delta_start']), abs(v['delta_end'])) <= min_shift:
-            continue
         c = cues[v['cue']]
-        ov.append(dict(style=c['style'], text=c['match_text'],
+        rec = None
+        if max(abs(v['delta_start']), abs(v['delta_end'])) > min_shift:
+            rec = dict(style=c['style'], text=c['match_text'],
                        old_start=round(c['start'], 2),
-                       start=round(v['start'], 2), end=round(v['end'], 2)))
+                       start=round(v['start'], 2), end=round(v['end'], 2))
+        if events is not None:
+            e = events[v['event']]
+            x = (e['x0'] + e['x1']) / 2.0 * (playres_x / 720.0)
+            y = _cue_y(c, style_y)
+            if y is not None and abs(x - playres_x / 2.0) > deadband:
+                if rec is None:
+                    rec = dict(style=c['style'], text=c['match_text'],
+                               old_start=round(c['start'], 2))
+                rec['pos'] = [round(x, 1), y]
+        if rec:
+            ov.append(rec)
     return ov
 
 
@@ -428,7 +491,10 @@ def main():
 
     matches, total = match_cues(cues, events)
     verdicts = cue_status(cues, events, matches)
-    ov = build_overrides(cues, verdicts, a.min_shift)
+    pm = re.search(r'^PlayResX:\s*(\d+)', text, re.M | re.I)
+    playres_x = float(pm.group(1)) if pm else 1440.0
+    ov = build_overrides(cues, verdicts, a.min_shift, events=events,
+                         playres_x=playres_x, style_y=style_anchor_y(text))
 
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(ov, ensure_ascii=False, indent=1) + '\n')

@@ -75,7 +75,8 @@ Each entry in an override JSON list has this form:
 ## Subtitle centring (`retime_subs.centre_cue_x`)
 
 `retime_subs.py` runs `centre_cue_x` on every ASS/SSA output. It runs after
-the overrides and before the lift/layer step. The subtitle styles
+the strip and before the overrides and the lift/layer step (the overrides come
+after it, so an explicit `pos` override keeps its x). The subtitle styles
 (`CENTRE_X_STYLES` = `def2` dialogue + `mactitle` sign cards) use a centre
 column as their effective alignment (numpad 2/5/8, legacy `\a2`/`\a6`/`\a10`).
 For these styles, the function rewrites the x of `\pos` and both x values of
@@ -85,6 +86,36 @@ Source ASS files and some pos overrides carried an x that was tens of pixels
 off the midline (371-1046 on a 1440-wide script). The function skips cues with
 `\clip`/`\iclip`/`\org`. Karaoke and credit styles keep their layout
 (multi-column blocks).
+
+## Japanese-text alignment rule (standing, 2026-12-27)
+
+A subtitle cue that translates burned-in Japanese text is centred on that
+Japanese text, not on the frame midline (user decision: "centre-to-centre with
+the Japanese text", covering "title cards and sign captions").
+
+- Applies to: title cards (episode-title card — `Karaoke Translation op` or a
+  title `mactitle` — series `seriestitle`, next-episode title and badge, preview
+  card) and sign captions (`mactitle` on-screen signs). Ordinary dialogue keeps
+  the centre column. ED credits/other credit styles keep their layout.
+- x = horizontal centre of the burned Japanese text block, measured on the
+  plain frame at the cue midpoint (row-block bbox: threshold luma >= 200, rows
+  with >= 2% of width bright pixels, columns with >= 2 px, min 20 px wide —
+  `title_align.py`). Scale frame pixels to PlayResX (`x = px * PlayResX / W`).
+- y is unchanged; the cue keeps its existing y (a `pos` override only rewrites
+  x).
+- Deadband: |x - PlayResX/2| <= 4 px keeps the default centre.
+- Clamp: x is only a starting point — if the moved cue is clipped (the
+  `sign_collisions.py` clipped check), pull x toward the centre until
+  `clipped=no`.
+- Sign captions: `sign_overrides.py` emits the `pos` x from the matched event
+  bbox in `signs_detect` (x0/x1, 720-wide scale; multiply by PlayResX/720) —
+  the same pass that emits the timing override. The detector only covers the
+  bottom 40% band (`BAND_FRAC = 0.60`).
+- Title cards: measured with the row-block bbox method per cue and written as
+  a `pos` override into each track's override JSON (both tracks).
+- `pos` override wins over `centre_cue_x` (override runs after centring).
+- After any x move: re-run `sign_collisions.py --dialogue-overlap` and the
+  clip check on both tracks; an x move can create new mask intersections.
 
 ## Fitting inside the frame
 

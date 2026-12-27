@@ -122,6 +122,36 @@ class MatchTest(unittest.TestCase):
         self.assertEqual(so.build_overrides(self.cues, v, 0.05), [])
         self.assertEqual(len(so.build_overrides(self.cues, v, 0.0)), 1)
 
+    def test_build_overrides_emits_pos_from_event_bbox(self):
+        text = ('[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, '
+                'MarginR, MarginV, Effect, Text\n'
+                'Dialogue: 0,0:05:00.00,0:05:02.00,mactitle,,0,0,0,,'
+                '{\\pos(720,978.75)}Test sign\n')
+        cues = so.parse_ass_cues(text, 'mactitle')
+        ev = [dict(start=300.0, end=302.0, n=5000, fade=False, confidence=1.0,
+                   x0=150, x1=284, y0=800, y1=860)]
+        v = [dict(cue=0, event=0, text='Test sign', cur_start=300.0, cur_end=302.0,
+                  start=300.0, end=302.0, delta_start=0.0, delta_end=0.0,
+                  status='accept', reason='')]
+        ov = so.build_overrides(cues, v, 0.05, events=ev, playres_x=1440.0)
+        self.assertEqual(len(ov), 1)
+        self.assertEqual(ov[0]['pos'], [434.0, 978.75])
+        self.assertNotIn('start', ov[0])
+
+    def test_build_overrides_pos_deadband(self):
+        text = ('[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, '
+                'MarginR, MarginV, Effect, Text\n'
+                'Dialogue: 0,0:05:00.00,0:05:02.00,mactitle,,0,0,0,,'
+                '{\\pos(720,978.75)}Test sign\n')
+        cues = so.parse_ass_cues(text, 'mactitle')
+        ev = [dict(start=300.0, end=302.0, n=5000, fade=False, confidence=1.0,
+                   x0=350, x1=370, y0=800, y1=860)]
+        v = [dict(cue=0, event=0, text='Test sign', cur_start=300.0, cur_end=302.0,
+                  start=300.0, end=302.0, delta_start=0.0, delta_end=0.0,
+                  status='accept', reason='')]
+        self.assertEqual(so.build_overrides(cues, v, 0.05, events=ev,
+                                            playres_x=1440.0), [])
+
     def test_apply_overrides_round_trip(self):
         ev = [dict(start=299.0, end=301.0, n=5000, fade=False, confidence=1.0)]
         m, _ = so.match_cues(self.cues, ev)

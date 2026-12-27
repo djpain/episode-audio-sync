@@ -365,6 +365,10 @@ def do_audit(a, text, cues, renderer):
 def do_try_y(a, text, cues, renderer):
     cue = pick_cue(cues, a.cue, a.at)
     ys = [float(v) for v in a.try_y.split(',') if v.strip()]
+    if a.x is None:
+        # keep the cue's own x (Japanese-text alignment rule 2026-12-27)
+        m = re.search(r'\\pos\(\s*([-\d.]+)\s*,', cue['text'])
+        a.x = float(m.group(1)) if m else playres_x(text) / 2.0
     print(f"cue {cue['start']:.2f}-{cue['end']:.2f} {cue['text'][:60]}")
     times = sample_times(cue)
     results = []
