@@ -48,58 +48,70 @@ with no scan result stay 24-bit. The script writes the decision to
 ## Requirements
 
 - FFmpeg 8 or later, with `ffprobe`.
+- MKVToolNix, with `mkvmerge` and `mkvextract`, to write the output file.
 - fontconfig, with `fc-scan`, to find the fonts named by subtitles.
-- AutoSync v1.4.2 with the `--bit-depth` option: fork
-  https://github.com/djpain/AutoSync, branch `feat/bit-depth`, commit
-  `f111e66` (based on upstream `b7f7f6d`). Upstream
-  https://github.com/EVA0111/AutoSync at `b7f7f6d` does not have the flag.
-- A Python 3.12 virtual environment for AutoSync with `numpy` and `scipy`.
-- A wrapper program `autosync` that runs `AutoSync/autosync.py`.
+- uv, to make the Python environment.
+- Python 3.12. uv installs it when it is missing.
+- An NVIDIA GPU for the optional Whisper tools.
 
-The default paths are:
+The project uses one Python environment, `.venv`, which uv makes. The base
+packages are `numpy`, `scipy` and `pillow`. The optional `whisper` extra adds
+`faster-whisper` and the NVIDIA CUDA libraries.
 
-- Python: `~/src/AutoSync/AutoSync/.venv/bin/python`
-- Wrapper: `~/.local/bin/autosync`
+The AutoSync engine is a git submodule at `vendor/autosync`. It is the fork
+https://github.com/djpain/AutoSync at commit `f111e66` (branch `feat/bit-depth`).
+That commit adds the `--bit-depth` option. Upstream
+https://github.com/EVA0111/AutoSync at `b7f7f6d` does not have the option.
 
 To use other paths, set these environment variables:
 
-- `AUTOSYNC_PY`: path to the AutoSync Python.
+- `AUTOSYNC_PY`: path to the project Python.
 - `AUTOSYNC_BIN`: path to the autosync wrapper.
+- `AUTOSYNC_DIR`: path to another AutoSync checkout. Default: `vendor/autosync`.
 - `WORK`: path to the work folder.
 
 ## Set up
 
-1. Clone the AutoSync source at tag `v1.4.2` into `~/src/AutoSync`.
+1. Install uv.
 
 ```
-git clone https://github.com/EVA0111/AutoSync ~/src/AutoSync
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-2. Make the AutoSync Python environment.
+2. Install FFmpeg, MKVToolNix and fontconfig with your system package manager.
+
+3. Clone this project with the AutoSync submodule and copy the example
+   manifest.
 
 ```
-cd ~/src/AutoSync/AutoSync
-python3.12 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-```
-
-3. Make the wrapper command.
-
-```
-mkdir -p ~/.local/bin
-printf '#!/usr/bin/env bash\nexec "$HOME/src/AutoSync/AutoSync/.venv/bin/python" -u "$HOME/src/AutoSync/AutoSync/autosync.py" "$@"\n' > ~/.local/bin/autosync
-chmod +x ~/.local/bin/autosync
-```
-
-4. Clone this project and copy the example manifest.
-
-```
-git clone https://github.com/djpain/episode-audio-sync.git episode-audio-sync
+git clone --recurse-submodules https://github.com/djpain/episode-audio-sync.git episode-audio-sync
 cd episode-audio-sync
 cp episodes.tsv.example episodes.tsv
 ```
 
-5. Edit `episodes.tsv` and add the file paths for each episode.
+If you already have the clone without the submodule, run
+`git submodule update --init --recursive`.
+
+4. Make the Python environment.
+
+```
+uv sync
+```
+
+5. For the optional Whisper tools, install the whisper extra.
+
+```
+uv sync --extra whisper
+```
+
+6. Edit `episodes.tsv` and add the file paths for each episode.
+
+7. Make sure that the tools run.
+
+```
+./bin/autosync --help
+uv run python -m unittest discover -s tests
+```
 
 ## Manifest
 
@@ -280,11 +292,10 @@ files and apply override files itself:
 ### Sign timing detector (sign_overrides.py)
 
 `sign_overrides.py` finds when a burned-in sign is actually on screen and
-writes timing overrides for its `mactitle` cue. Run it with the AutoSync
-Python:
+writes timing overrides for its `mactitle` cue. Run it with the project Python:
 
 ```
-~/src/AutoSync/AutoSync/.venv/bin/python sign_overrides.py VIDEO ASS \
+uv run python sign_overrides.py VIDEO ASS \
     --out DRAFT.json [--cache CACHE.json] [--report REPORT.json] [--apply-check]
 ```
 
@@ -306,10 +317,10 @@ with near-white lower-half picture pixels and tests new y values for a `pos`
 override:
 
 ```
-~/src/AutoSync/AutoSync/.venv/bin/python sign_collisions.py VIDEO ASS \
+uv run python sign_collisions.py VIDEO ASS \
     --fonts work/epNNN/fonts [--json OUT] [--crops DIR]
 
-~/src/AutoSync/AutoSync/.venv/bin/python sign_collisions.py VIDEO ASS \
+uv run python sign_collisions.py VIDEO ASS \
     --fonts work/epNNN/fonts --cue "Planet Example" --at 299 --try-y 1050,1060,1072
 ```
 
@@ -412,13 +423,11 @@ in `work/epNNN/verify.json` and `work/epNNN/fix_*/refine.txt`.
 with a local Whisper model and reports how dialogue cue starts line up with
 speech onsets. It is a report only and is not part of the pipeline gate.
 
-Set it up once in its own venv. Use Python 3.12. The setup downloads the
-Whisper model to the Hugging Face cache:
+Set up the whisper extra once. It downloads the Whisper model to the Hugging
+Face cache:
 
 ```
-uv venv --python 3.12 .venv-whisper
-uv pip install --python .venv-whisper/bin/python faster-whisper \
-  nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+uv sync --extra whisper
 ```
 
 Run:
@@ -446,11 +455,11 @@ line breaks differ, so outliers of a few hundred ms are normal.
 ### Proposing a subtitle plan (fit_subs.py)
 
 `fit_subs.py` fits the original subtitle cue starts to speech onsets in the
-target audio and writes a plan for `retime_subs.py`. Run it with the Whisper
-venv, on the original subtitle file and the synced audio:
+target audio and writes a plan for `retime_subs.py`. Run it with the whisper
+extra, on the original subtitle file and the synced audio:
 
 ```
-.venv-whisper/bin/python fit_subs.py \
+./bin/python-whisper fit_subs.py \
   --subs /path/to/ORIGINAL.ass \
   --audio work/ep002/fix_src2_dts_2ch/synced.flac \
   --styles def2 --chapters work/ep002/chapters.ffmeta \
@@ -528,10 +537,10 @@ existing `\q` tag.
 Whisper word timestamps are unreliable for singing, so song lyrics are not
 fitted from it. When the song audio is the same recording as in an episode
 whose subtitle timing was accepted, build the lyric overrides from that
-reference. Run `song_overrides.py` with the AutoSync Python (numpy/scipy):
+reference. Run `song_overrides.py` with the project Python (numpy/scipy):
 
 ```
-~/src/AutoSync/AutoSync/.venv/bin/python song_overrides.py \
+uv run python song_overrides.py \
   --this-audio work/ep003/fix_src2_dts_2ch/synced.flac \
   --ref-audio  work/ep002/fix_src2_dts_2ch/synced.flac \
   --this-subs  /path/to/ep003.synced.ass \
@@ -582,15 +591,27 @@ the source files or the plan.
 
 ## Tests
 
-Run the unit tests with the AutoSync Python, which has `numpy` and `scipy`:
+Run the unit tests with the project Python:
 
 ```
-~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -v
 ```
 
-137 unit tests pass (2026-12-25):
+The dev dependency group also has `pytest`, which runs the same tests:
 
-- 40 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
+```
+.venv/bin/python -m pytest tests -q
+```
+
+146 unit tests pass (2026-12-27):
+
+- 6 tests for the uv environment (`test_env.py`): `sync-episodes.sh` uses
+  the project Python and the repo autosync wrapper, the environment variables
+  still override them, `bin/autosync` runs with the project Python and reports
+  a missing checkout, `bin/python-whisper` adds the CUDA library folders
+  without empty path entries, and `pyproject.toml` declares the base packages
+  and the whisper extra.
+- 43 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
   joins, cuts, dropped cues, clamping, tiny plan-gap jitter vs real cut vs
   declared cut, `--no-lift` (the script raises the dialogue Layer above
   overlapping bottom text), SRT numbering/renumbering, ASS preservation,

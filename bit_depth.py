@@ -15,7 +15,7 @@ every label at 24-bit. Writes WORKDIR/bit_depth.tsv (label<TAB>16|24). The
 low-byte check measures the decoded signal; container metadata such as
 bits_per_raw_sample is not used.
 
-Needs numpy: run with the AutoSync Python ($AUTOSYNC_PY).
+Needs numpy: run it with the project Python (`uv run python bit_depth.py WORKDIR`).
 """
 import argparse
 import json

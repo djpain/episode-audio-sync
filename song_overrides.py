@@ -2,10 +2,10 @@
 """Create per-cue overrides for song / lyric subtitles from an accepted reference.
 
 Whisper timestamps are unreliable for singing, so song cues are aligned
-against another episode whose lyrics were accepted. Run with the AutoSync
+against another episode whose lyrics were accepted. Run with the project
 Python (numpy/scipy; verify_sync.lag_at is used):
 
-    ~/src/AutoSync/AutoSync/.venv/bin/python song_overrides.py \
+    uv run python song_overrides.py \
         --this-audio work/ep003/fix_src2_dts_2ch/synced.flac \
         --ref-audio  work/ep002/fix_src2_dts_2ch/synced.flac \
         --this-subs  /path/to/ep003.synced.ass \

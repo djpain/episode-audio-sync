@@ -1,0 +1,4 @@
+[submodule "vendor/autosync"]
+	path = vendor/autosync
+	url = https://github.com/djpain/AutoSync.git
+	branch = feat/bit-depth

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for sign_overrides.py.
 
-Run with system python3 (pure-Python tests) or the AutoSync venv (all tests):
-    python3 -m unittest tests.test_sign_overrides -v
+Run with the project Python (all tests need numpy and scipy):
+    uv run python -m unittest tests.test_sign_overrides -v
 """
 import json
 import unittest

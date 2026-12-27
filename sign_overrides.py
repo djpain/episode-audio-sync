@@ -6,7 +6,7 @@ them: after retiming, a sign cue can be early or late by a second or two.
 This script detects sign windows in the picture and matches the mactitle cues
 to them, writing a JSON override file for ``retime_subs.py --overrides``.
 
-    ~/src/AutoSync/AutoSync/.venv/bin/python sign_overrides.py \\
+    uv run python sign_overrides.py \\
         VIDEO.mkv ASS --out local/ep001_signs_sub2_overrides.draft.json \\
         --cache work/ep001/signs_detect.json
 
@@ -16,7 +16,7 @@ events and caches them in --cache; later tracks reuse the same cache.
 
 The ASS must be the post-plan, pre-override file (its `old_start` values are
 what retime_subs.apply_overrides matches on).  Detection needs numpy and
-scipy.ndimage (the AutoSync Python); cue parsing and matching are pure Python.
+scipy.ndimage (the project Python); cue parsing and matching are pure Python.
 """
 import argparse
 import json

@@ -11,23 +11,30 @@ neutral labels (`src1`, `src2`, `sub1`, `sub2`).
 
 ## Environments
 
-- Pipeline (`sync-episodes.sh`): the system `python3` runs the helper scripts.
-  The helper scripts need no extra packages. `bit_depth.py` needs numpy, so the
-  script runs it with `$PY` (the AutoSync Python) right after extract.
-- `~/src/AutoSync/AutoSync/.venv/bin/python`: has `numpy` / `scipy`. Use it for
-  `verify_sync.py`, `refine_plan.py` and any cross-correlation or onset
-  analysis. This is also `$AUTOSYNC_PY` (the default in the script).
-- `~/.local/bin/autosync`: AutoSync wrapper (`$AUTOSYNC_BIN`).
-- `.venv-whisper/bin/python`: `faster-whisper` + CUDA libs, which `fit_subs.py`
-  and `verify_subs.py` use. Call Whisper through `./verify_subs.sh` (it exports
-  `LD_LIBRARY_PATH` for cublas/cudnn). For ad-hoc runs, export:
-  `LD_LIBRARY_PATH=$PWD/.venv-whisper/lib/python3.12/site-packages/nvidia/cublas/lib:$PWD/.venv-whisper/lib/python3.12/site-packages/nvidia/cudnn/lib:$LD_LIBRARY_PATH`
+- The project has one Python environment, `.venv`, which `uv sync` makes. It
+  has `numpy`, `scipy` and `pillow`. Use `uv run python SCRIPT` for
+  `bit_depth.py`, `refine_plan.py`, `verify_sync.py`, `song_overrides.py`,
+  `sign_collisions.py`, `contact_sheet.py`, `visual_check.py` and the tests.
+  `sync-episodes.sh` uses `$ROOT/.venv/bin/python` as `$PY`. If that file does
+  not exist, `$PY` falls back to the old AutoSync path
+  `~/src/AutoSync/AutoSync/.venv/bin/python`. `AUTOSYNC_PY` overrides `$PY`.
+- `./bin/autosync` runs the AutoSync engine from the `vendor/autosync`
+  submodule with `$ROOT/.venv/bin/python`. It is the default
+  `$AUTOSYNC_BIN`. `AUTOSYNC_DIR` selects another AutoSync checkout.
+  `AUTOSYNC_BIN` overrides the wrapper path.
+- `uv sync --extra whisper` adds `faster-whisper` and the NVIDIA CUDA
+  libraries. `fit_subs.py` and `verify_subs.py` use this extra.
+- `./bin/python-whisper SCRIPT [ARGS]` runs a script in `.venv` and sets
+  `LD_LIBRARY_PATH` from `.venv`'s `nvidia/*/lib` folders. `./verify_subs.sh`
+  calls it. For an ad-hoc Whisper run, use `./bin/python-whisper`.
 - `verify_subs.sh` is report-only QA. It is not a pipeline gate. Its transcript
   cache is at `work/epNNN/whisper.json`. `fit_subs.py --whisper-cache` reuses
   that cache.
-- `song_overrides.py` needs numpy/scipy, so use the AutoSync python for it.
 - `visual_check.py OUT.mkv OUTDIR [--subs 0,1] [--clips]` makes contact sheets,
-  waveform strips and review clips (it needs Pillow).
+  waveform strips and review clips (it needs Pillow, which is in `.venv`).
+- `PROJECT_RULES.md` (outside the repo, at `DATA/`) still
+  names the old `~/src/AutoSync/AutoSync/.venv/bin/python` and
+  `.venv-whisper/bin/python` paths.
 
 ## Manifest and stages
 

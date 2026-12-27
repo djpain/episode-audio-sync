@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Subtitle timing report from a local Whisper transcript (report only).
 
-Usage (run with the .venv-whisper python, or verify_subs.sh):
+Usage (run through verify_subs.sh, or bin/python-whisper):
     verify_subs.py --audio AUDIO --subs SUBS --style def2 --cache CACHE.json
 
 The audio is transcribed once (faster-whisper, word timestamps + VAD) and the

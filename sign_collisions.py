@@ -7,11 +7,11 @@ all cues of a style for collisions with near-white lower-half pixels, and
 helps pick a ``pos`` override value for the ones that really collide.
 
     # audit every cue of a style
-    ~/src/AutoSync/AutoSync/.venv/bin/python sign_collisions.py VIDEO ASS \
+    uv run python sign_collisions.py VIDEO ASS \
         --fonts FONTS_DIR [--json OUT] [--crops DIR]
 
     # test candidate y values for one cue (pick by text and/or --at time)
-    ~/src/AutoSync/AutoSync/.venv/bin/python sign_collisions.py VIDEO ASS \
+    uv run python sign_collisions.py VIDEO ASS \
         --fonts FONTS_DIR --cue "Planet Example" --at 299 --try-y 1050,1060,1072
 
 VIDEO must be on the subtitle timeline (the muxed multi.mkv).  ASS may be the

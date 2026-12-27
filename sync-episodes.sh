@@ -44,8 +44,15 @@
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-PY=${AUTOSYNC_PY:-$HOME/src/AutoSync/AutoSync/.venv/bin/python}
-AUTOSYNC=${AUTOSYNC_BIN:-$HOME/.local/bin/autosync}
+PY=${AUTOSYNC_PY:-}
+if [[ -z $PY ]]; then
+  if [[ -x "$ROOT/.venv/bin/python" ]]; then
+    PY="$ROOT/.venv/bin/python"
+  else
+    PY="$HOME/src/AutoSync/AutoSync/.venv/bin/python"
+  fi
+fi
+AUTOSYNC=${AUTOSYNC_BIN:-$ROOT/bin/autosync}
 MANIFEST="$ROOT/episodes.tsv"
 WORK=${WORK:-$ROOT/work}
 DRY_RUN=0

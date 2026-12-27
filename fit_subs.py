@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Propose a subtitle retiming plan by fitting subtitle starts to speech onsets.
 
-Run with the project's Whisper venv (Silero VAD lives there):
+Run with the project environment and the whisper extra:
 
-    .venv-whisper/bin/python fit_subs.py \
+    ./bin/python-whisper fit_subs.py \
         --subs  /path/to/original.ass \
         --audio work/epNNN/fix_src2_dts_2ch/synced.flac \
         --styles def2 \

@@ -249,11 +249,11 @@ finds a new y:
 
 ```
 # audit every cue of a style
-~/src/AutoSync/AutoSync/.venv/bin/python sign_collisions.py VIDEO ASS \
+uv run python sign_collisions.py VIDEO ASS \
     --fonts FONTS_DIR [--json OUT] [--crops DIR]
 
 # test candidate y values for one cue (pick by text and/or --at time)
-~/src/AutoSync/AutoSync/.venv/bin/python sign_collisions.py VIDEO ASS \
+uv run python sign_collisions.py VIDEO ASS \
     --fonts FONTS_DIR --cue "Planet Example" --at 299 --try-y 1050,1060,1072
 ```
 
@@ -296,10 +296,13 @@ looks correct across the whole cue interval, including clipping.
 
 ## Tooling notes
 
-- Scripts that need numpy/scipy run with the AutoSync Python
-  (`~/src/AutoSync/AutoSync/.venv/bin/python`).
-- For unit tests, run
-  `~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests`.
+- Run Python scripts in the project environment: `uv run python SCRIPT`. The
+  environment has `numpy`, `scipy` and `pillow`. Add the whisper extra with
+  `uv sync --extra whisper`.
+- For unit tests, run `uv run python -m unittest discover -s tests`.
+- Run Whisper scripts with `./bin/python-whisper SCRIPT`. It sets
+  `LD_LIBRARY_PATH` for the CUDA libraries. `./verify_subs.sh` is the wrapper
+  for `verify_subs.py`.
 - Long jobs (streamhash over a 3 GB file, remux) run in the background. Do not
   wait for them in a foreground call.
 - In `cmd | tee log`, the shell exit status is the status of `tee`, not of

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests for bit_depth.py effective-precision classification.
 
-Run with the AutoSync Python (needs numpy):
-  ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
+Run with the project Python (needs numpy):
+  uv run python -m unittest discover -s tests -v
 """
 import shutil
 import subprocess

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Run a script in the project environment with the CUDA library path set.
+# Needs the whisper extra: uv sync --extra whisper
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+PY=$ROOT/.venv/bin/python
+if [[ ! -x $PY ]]; then
+  echo "missing project python: $PY" >&2
+  echo "run: uv sync --extra whisper" >&2
+  exit 2
+fi
+if ! "$PY" -c "import faster_whisper" >/dev/null 2>&1; then
+  echo "faster-whisper is not installed" >&2
+  echo "run: uv sync --extra whisper" >&2
+  exit 2
+fi
+SITE=$("$PY" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
+if [[ -d $SITE/nvidia ]]; then
+  for d in "$SITE"/nvidia/*/lib; do
+    [[ -d $d ]] || continue
+    LD_LIBRARY_PATH="$d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  done
+fi
+export LD_LIBRARY_PATH
+exec "$PY" "$@"

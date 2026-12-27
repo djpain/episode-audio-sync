@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests for refine_plan.py segment fitting and splitting.
 
-Run with the AutoSync Python (needs numpy and scipy):
-  ~/src/AutoSync/AutoSync/.venv/bin/python -m unittest discover -s tests -v
+Run with the project Python (needs numpy and scipy):
+  uv run python -m unittest discover -s tests -v
 """
 import sys
 import unittest

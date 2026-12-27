@@ -1,5 +1,6 @@
 work/
 local/
+.venv/
 .venv-whisper/
 __pycache__/
 *.pyc
