@@ -83,13 +83,14 @@ def frame(video, t):
 
 
 def text_blocks(im, thr=200, minrowfrac=0.02, gap=12, minw=20, colgap=40,
-                minrun=20, minpix=40):
+                minrun=20, minpix=40, colfrac=0.08):
     """Row-block bboxes (x0, x1, y0, y1) of bright text in a frame.
 
-    Inside a row block the bright columns are split into runs; runs narrower
-    than ``minrun`` px or with fewer than ``minpix`` lit pixels are dropped
-    (stray stars in dark frames would otherwise stretch the bbox).  Runs
-    separated by up to ``colgap`` px stay one block (Japanese word spacing).
+    A column counts only if at least ``colfrac`` of the block's rows are lit
+    (kills stray star columns in dark frames).  Columns are then split into
+    runs; runs narrower than ``minrun`` px or with fewer than ``minpix`` lit
+    pixels are dropped; runs separated by up to ``colgap`` px stay one block
+    (Japanese word spacing).
     """
     h, w = im.shape
     m = im >= thr
@@ -106,7 +107,9 @@ def text_blocks(im, thr=200, minrowfrac=0.02, gap=12, minw=20, colgap=40,
     blocks.append((s, prev))
     out = []
     for a, b in blocks:
-        cols = np.where(m[a:b + 1].sum(0) >= 2)[0]
+        bh = b - a + 1
+        cthr = max(2, int(colfrac * bh))
+        cols = np.where(m[a:b + 1].sum(0) >= cthr)[0]
         if len(cols) < minw:
             continue
         runs = []
