@@ -230,6 +230,12 @@ Use the midpoint of last-absent and first-visible for the start, and of
 last-visible and first-absent for the end. Use 0.1 s contact sheets when
 frames are ambiguous.
 
+A quick alternative for episode-title cards: take the title block bbox from
+`title_align.text_blocks` at the cue midpoint (pad 6 px), decode with
+`-copyts` so PTS is absolute, count pixels with luma >= 200 (2 px step), and
+call a frame present when count >= 300. The midpoints of the same
+last-absent/first-present frames are the edges.
+
 The `\fad` of the cue starts at zero opacity, so do not shift `start` back by
 the fade length. Apply the times as `start`/`end` in the override JSON of each
 track (`old_start` = the post-plan cue time, not the raw source time).

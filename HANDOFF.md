@@ -458,3 +458,23 @@ User preferences (seen so far, applies to every episode):
   subtitle streams differ between the old and the new file. The video, audio,
   attachments, chapters and metadata hashes are identical. No other cue overlaps
   the widened title window.
+
+## 2026-12-28 — episode-title card retime (ep1-8, ep10)
+
+Episode-title cards were measured against the burned Japanese title with a
+luma-count scan (title block from `title_align.text_blocks` at the cue
+midpoint, box padded 6 px, `-copyts` absolute PTS, luma >= 200 at 2 px step,
+present when count >= 300, edges = midpoints of the last-absent/first-present
+frames). Applied as `start`/`end` on the existing `Karaoke Translation op`
+entry (ep6: `mactitle`) in both override JSONs, `pos` untouched:
+
+- ep1 1325.93-1330.27, ep2 1234.43-1240.38, ep3 1233.42-1238.86,
+  ep4 1231.51-1238.85, ep5 1323.58-1330.85, ep6 1330.07-1334.33,
+  ep7 1234.08-1240.40, ep8 1237.78-1242.82, ep10 1231.77-1240.55.
+  ep9 unchanged (1325.07-1332.94, already exact).
+
+Re-verified after rebuild (same boxes): |dstart| and |dend| <= 0.017 s on all
+ten. 0 clipped, 0 mask intersections, video/audio streamhash equal to the
+.previous mux, embedded subtitles equal the work ASS. Preview, ED-credit and
+next-episode cards were NOT reliably measured (the box picks up scene text)
+and are untouched.
