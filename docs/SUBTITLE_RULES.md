@@ -248,6 +248,59 @@ The sign detector defaults to `--style mactitle`. For a title card, run it with
 in `PROJECT_RULES.md`) still applies unless the user explicitly asks for the
 fix.
 
+## Card timing scan (`card_timing.py`, 2026-12-28)
+
+One shared scanner for episode-title, preview, ED-credit and next-episode
+cards. Agents run this script; they do not write their own probe (five
+private scanners gave five onset definitions and `method_disagreement`).
+
+    uv run python card_timing.py --manifest local/ep00N.tsv \
+        [--out local/ep00N_card_proposals.json] [--sheets local] \
+        [--work work] [--kinds title,ed,preview,next] \
+        [--win 3.0] [--thr 175] [--min-t 1180]
+
+It reads `work/epNNN/subtitles.ass` (sub1) and `subtitles2.ass` (sub2) — the
+manifest `subs`/`subs2` columns are raw source ASS on the pre-sync timeline —
+and the per-track override JSON for `old_start`. Writes the proposals JSON and
+optional contact sheets; never touches override JSONs, ASS files or muxes.
+
+Method (native rate, `-copyts` absolute PTS):
+- ref frame: middle of the run of frames (2 fps sampling) whose text-block area
+  is >= 95 % of the window maximum (`title_align.text_blocks`, thr 175,
+  blocks 8..160 px tall, >= 25 wide, <= 90000 px2).
+- mask: temporal median over `t_ref +-0.25 s` -> text blocks -> luma >= 175
+  inside the blocks, dilated 2 px; ring = dilate 9 px - mask; crop to even
+  pixels (yuv420p silently shrinks an odd crop width, which misaligns the
+  rawvideo frames).
+- score: `mean(luma[mask]) - mean(luma[ring])` for every frame of the window.
+- contrast: median score near `t_ref` minus the 5th percentile of the window.
+  visible: `q = (score - base) / contrast >= max(0.10, 4 * noise / contrast)`,
+  noise = 1.4826 * MAD of the lower half of the scores.
+- onset: midpoint of the last absent and first visible frame; offset: midpoint
+  of the last visible and first absent frame (rule 5 convention). `t50` is
+  reported for information.
+- Cards are clustered per track (overlapping cues: multi-line credits) and the
+  clusters of both tracks merged by overlap so one burned card gets one
+  measurement and both tracks share the numbers. ED cards are matched in
+  sequence order (the ref search starts at the previous ED card's offset), not
+  by nearest time — ep1 ED cues run up to 2.5 s early against 5.27 s card
+  spacing.
+
+Confidence: `high` clean edges, no flags; `medium` fade (`t50 - onset > 0.15 s`);
+`low` `window_edge` or `span_mismatch` (cue window much shorter/longer than
+the measured card); `none` `low_contrast` / `no_ref` / `no_mask` (usually
+sub2-only overlay credits, which are not burned in). ED credit cards
+cross-dissolve without a dark gap, so the mask walk can run into the next card:
+those rows carry `span_mismatch`/`window_edge` — read the contact sheet, do not
+treat them as a clean number.
+
+Output: one record per cue per track — `track` (`sub1`/`sub2`), `kind`
+(`title`/`ed`/`preview`/`next`), `style`, `old_start`, `text_plain`,
+`cur_start`, `cur_end`, `meas_onset`, `meas_t50`, `meas_offset`,
+`proposed_start`, `proposed_end`, `d_start`, `d_end`, `confidence`, `flags`,
+`roi`. Proposals only: applying a row is an override edit and still needs the
+user's yes/no with the sheet in front of them.
+
 ## Dialogue-overlap scan (`sign_collisions.py --dialogue-overlap`)
 
 The scan finds dialogue that shares screen pixels with another subtitle cue,

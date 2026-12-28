@@ -493,3 +493,21 @@ and are untouched.
 - `PROJECT_RULES.md` wording: "1 chapter" -> "1 chapter edition"; Arial-Italic is
   attached only when the ASS uses italic (ep10 ships 9 attachments); the
   episode-title retime method and values are recorded under rule 11.
+
+## 2026-12-28 - card_timing.py (one shared card-timing scanner)
+
+- New repo script `card_timing.py` (+ `tests/test_card_timing.py`, 13
+  synthetic tests; full suite 171 passed). Manifest-driven: reads
+  `work/epNNN/subtitles.ass` / `subtitles2.ass` and the track override JSONs,
+  writes `local/ep00N_card_proposals.json` and contact sheets for non-high
+  rows. Proposals only - never edits overrides, ASS or muxes.
+- Method: temporal-median text mask + ring contrast, visible = max(0.10,
+  4*MAD/contrast), rule-5 edge midpoints, ED cards matched in sequence order,
+  both tracks share one measurement per burned card.
+- ep1-7 trial run (2026-12-28, outputs in /tmp/ep0NN_ct.json only): ep1 title
+  1325.28-1330.62 (fade), ep1 preview 1422.48-1424.23, ep6 title 1329.75-1334.73,
+  ep6 preview 1334.99-1336.94, ep6 next 1351.43-1354.88, ep2 preview
+  1333.99-1335.76, ep5 preview 1422.75-1424.75 - these match the agent
+  numbers within a frame or two. ED cross-dissolve rows mostly flag low
+  (span_mismatch/window_edge); a few ep5 cards report no_mask. The five agent
+  scanners are superseded by this tool (still in local/, gitignored).
