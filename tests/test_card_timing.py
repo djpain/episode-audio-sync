@@ -82,6 +82,15 @@ class AnalyzeTest(unittest.TestCase):
         self.assertIn('window_edge', r['flags'])
         self.assertEqual(r['confidence'], 'low')
 
+    def test_card_ending_at_eof_is_eof_bounded(self):
+        # a next-episode card that runs to the end of the file has no absent
+        # frame after it: flag eof_bounded, not window_edge, and stay high
+        times, s = trace(lambda t: 100.0 if t >= 15.0 else 0.0, 10.0, 20.0)
+        r = ct.analyze(times, s, 18.0, eof_end=True)
+        self.assertIn('eof_bounded', r['flags'])
+        self.assertNotIn('window_edge', r['flags'])
+        self.assertEqual(r['confidence'], 'high')
+
     def test_span_mismatch_flags_low(self):
         times, s = trace(lambda t: 100.0 if 15.0 <= t < 16.0 else 0.0)
         r = ct.analyze(times, s, 15.5, cur_start=10.0, cur_end=20.0)
@@ -136,6 +145,17 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(ct.kind_of(c(style='smallfont', text='[ Sample Song ]'), 1080),
                          'ed')
         self.assertIsNone(ct.kind_of(c(style='def2', text='dialogue'), 1080))
+
+    def test_ca_top_overlay_credits_are_not_cards(self):
+        # sub2-only staff credits sit at the top of the frame (pos y ~27-58) and
+        # are never burned into the picture: not a card to measure
+        c = self.cue(style='smallfont', raw='{\\a6\\pos(720,36)\\c&HFFFFFF&}Translation: A. Person',
+                     text='Translation: A. Person')
+        self.assertEqual(ct.kind_of(c, 1080), 'credit')
+        self.assertNotIn('credit', ct.KINDS)
+        # a real ED credit line anchored at y=112 stays an ed cue
+        self.assertEqual(ct.kind_of(self.cue(style='smallfont', raw='{\\pos(720,112)}End Theme',
+                                             text='End Theme'), 1080), 'ed')
 
     def test_track_label_from_override_name(self):
         self.assertEqual(ct.track_label('local/ep006_sub1_overrides.json', 'sub2'), 'sub1')

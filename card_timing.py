@@ -103,6 +103,10 @@ def kind_of(c, res_y):
         return 'next'
     if st == 'def2' and 'TITLE' in nm:
         return 'next'
+    if st == 'smallfont' and mp and float(mp.group(2)) < res_y * 0.10:
+        # sub2-only staff credit overlay ("Translation: ..."), top of the frame,
+        # never burned into the picture -> not a card to measure
+        return 'credit'
     if st == 'smallfont':
         return 'ed'
     return None
@@ -307,8 +311,12 @@ def noise_threshold(scores, contrast, base=None):
     return max(VIS_MIN, NOISE_K * noise / max(contrast, 1e-6))
 
 
-def analyze(times, scores, t_ref, cur_start=None, cur_end=None):
-    """Onset / t50 / offset from a score trace, with confidence + flags."""
+def analyze(times, scores, t_ref, cur_start=None, cur_end=None, eof_end=False):
+    """Onset / t50 / offset from a score trace, with confidence + flags.
+
+    eof_end: the scan window runs to the end of the video, so a visible last
+    frame is an EOF-bounded card (next-episode card), not a window_edge.
+    """
     times = np.asarray(times, float)
     scores = np.asarray(scores, float)
     out = dict(meas_onset=None, meas_t50=None, meas_offset=None,
@@ -359,7 +367,9 @@ def analyze(times, scores, t_ref, cur_start=None, cur_end=None):
         offset = (times[i1] + times[i1 + 1]) / 2.0
     else:
         offset = float(times[-1])
-        if 'window_edge' not in flags:
+        if eof_end:
+            flags.append('eof_bounded')
+        elif 'window_edge' not in flags:
             flags.append('window_edge')
     t50 = None
     for k in range(i0, iref + 1):
@@ -448,7 +458,8 @@ def measure_card(video, size, dur, card, win=3.0, thr=THR, search_lo=None):
     w0 = max(0.0, t_ref - win - span)
     w1 = min(dur, t_ref + win + span)
     times, scores = scan_scores(video, w0, w1, mm['crop'], mm['mask'], mm['ring'])
-    res = analyze(times, scores, t_ref, card['start'], card['end'])
+    eof = (t_ref + win + span) >= dur - 0.05
+    res = analyze(times, scores, t_ref, card['start'], card['end'], eof_end=eof)
     res['flags'] = flags + res['flags']
     if mm['roi']:
         res['roi'] = mm['roi']
