@@ -275,7 +275,7 @@ Method (native rate, `-copyts` absolute PTS):
 - score: `mean(luma[mask]) - mean(luma[ring])` for every frame of the window.
 - contrast: median score near `t_ref` minus the 5th percentile of the window.
   visible: `q = (score - base) / contrast >= max(0.10, 4 * noise / contrast)`,
-  noise = 1.4826 * MAD of the lower half of the scores.
+  noise = 1.4826 * MAD of the absent frames (q < 0.5) about their own median.
 - onset: midpoint of the last absent and first visible frame; offset: midpoint
   of the last visible and first absent frame (rule 5 convention). `t50` is
   reported for information.

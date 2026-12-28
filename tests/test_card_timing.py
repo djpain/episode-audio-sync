@@ -3,7 +3,7 @@
 Edge convention under test (docs/SUBTITLE_RULES.md):
   onset  = midpoint of the last absent and the first visible frame
   offset = midpoint of the last visible and the first absent frame
-  visible: q = (score - base) / contrast >= max(0.05, 4 * noise / contrast)
+  visible: q = (score - base) / contrast >= max(0.10, 4 * noise / contrast)
 """
 import sys
 import unittest
@@ -97,7 +97,21 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(ct.noise_threshold(np.zeros(50), 100.0), ct.VIS_MIN)
         rng = np.random.default_rng(0)
         noisy = rng.normal(0.0, 3.0, 200)
-        self.assertGreater(ct.noise_threshold(noisy, 20.0), ct.VIS_MIN)
+        self.assertGreater(ct.noise_threshold(noisy, 100.0), ct.VIS_MIN)
+
+    def test_absent_frame_noise_raises_threshold_over_floor(self):
+        # with sigma 4 noise on the absent frames the threshold must be the
+        # 4*noise term (~0.15), not the 0.10 floor; the old lower-half MAD
+        # estimator returned ~0.06 and fell back to the floor
+        rng = np.random.default_rng(1)
+
+        def f(t):
+            return (100.0 if 15.0 <= t < 18.0 else 0.0) + float(rng.normal(0.0, 4.0))
+        times, s = trace(f)
+        r = ct.analyze(times, s, 16.5)
+        self.assertGreaterEqual(ct.noise_threshold(s, r['contrast'], 0.0), 0.12)
+        self.assertAlmostEqual(r['meas_onset'], 15.0, delta=3 * DT)
+        self.assertAlmostEqual(r['meas_offset'], 18.0, delta=3 * DT)
 
 
 @unittest.skipUnless(HAVE, 'needs numpy')

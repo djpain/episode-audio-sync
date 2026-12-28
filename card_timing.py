@@ -19,7 +19,7 @@ Method (per burned card, native frame rate, absolute PTS via -copyts):
   score    mean(luma[mask]) - mean(luma[ring]) decoded cropped at native rate
   contrast median score around t_ref minus the 5th percentile of the window
   visible  q = (score - base) / contrast >= max(0.10, 4 * noise / contrast)
-           with noise = 1.4826 * MAD of the lower half of the scores
+           with noise = 1.4826 * MAD of the absent frames (q < 0.5)
   onset    midpoint of the last absent and first visible frame
   offset   midpoint of the last visible and first absent frame
   t50      first frame at >= 50 % of the plateau (information only)
@@ -287,14 +287,23 @@ def scan_scores(video, t0, t1, crop, mask, ring):
 
 # ---------------------------------------------------------------- edges ---
 
-def noise_threshold(scores, contrast):
-    """Visibility threshold in q units: max(5 %, 4 * noise / contrast)."""
-    med = float(np.median(scores))
-    low = scores[scores <= med]
-    if len(low) == 0:
+def noise_threshold(scores, contrast, base=None):
+    """Visibility threshold in q units: max(VIS_MIN, 4 * noise / contrast).
+
+    noise is the MAD of the ABSENT frames (q < 0.5) about their own median,
+    scaled to sigma.  MAD of the lower half of the whole window (the earlier
+    estimator) measured spread around the wrong centre on a ramp and came out
+    about 2x too small for Gaussian noise, so the floor always won.
+    """
+    scores = np.asarray(scores, float)
+    if base is None:
+        base = float(np.percentile(scores, 5))
+    q = (scores - base) / max(contrast, 1e-6)
+    absent = scores[q < 0.5]
+    if len(absent) < 3:
         return VIS_MIN
-    mad = float(np.median(np.abs(low - np.median(low))))
-    noise = 1.4826 * mad
+    m = float(np.median(absent))
+    noise = 1.4826 * float(np.median(np.abs(absent - m)))
     return max(VIS_MIN, NOISE_K * noise / max(contrast, 1e-6))
 
 
@@ -319,7 +328,7 @@ def analyze(times, scores, t_ref, cur_start=None, cur_end=None):
     if contrast < MIN_CONTRAST:
         out['flags'].append('low_contrast')
         return out
-    thr = noise_threshold(scores, contrast)
+    thr = noise_threshold(scores, contrast, base)
     q = (scores - base) / contrast
     vis = q >= thr
     iref = int(np.argmin(np.abs(times - t_ref)))
