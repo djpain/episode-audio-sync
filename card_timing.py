@@ -486,6 +486,24 @@ def ed_cursor(meas):
     return None if off is None else off - 0.1
 
 
+def ed_suspect(meas, prev_onset, cue_start):
+    """True when an ED row almost certainly locked onto the wrong card.
+
+    Card spacing is ~5.27 s, so a row whose onset is not at least 3 s after the
+    previous ED card's onset (or is more than 3 s from its cue's start) has
+    jumped backwards onto the previous card. A wrong card at high confidence
+    is worse than a low row because it looks approvable.
+    """
+    on = meas.get('meas_onset')
+    if on is None:
+        return False
+    if prev_onset is not None and on < prev_onset + 3.0:
+        return True
+    if cue_start is not None and abs(on - cue_start) > 3.0:
+        return True
+    return False
+
+
 def moves_cue(d_start, d_end, tol=0.05):
     """True when a proposed edge would move the cue by more than a frame.
 
@@ -535,10 +553,16 @@ def run_manifest(manifest, out=None, sheets=None, kinds=KINDS, win=3.0,
     dur = duration(video)
     rows = []
     cursor = None
+    prev_ed_onset = None
     for card in cards:
         search_lo = cursor if (card['kind'] == 'ed' and cursor is not None) else None
         meas = measure_card(video, size, dur, card, win, thr, search_lo=search_lo)
         if card['kind'] == 'ed':
+            if ed_suspect(meas, prev_ed_onset, card['start']):
+                meas['confidence'] = 'low'
+                meas.setdefault('flags', []).append('dup_card')
+            if meas.get('meas_onset') is not None:
+                prev_ed_onset = meas['meas_onset']
             cursor = ed_cursor(meas)   # None on a low/none row: reset the search
         moved = False
         for label, grp in card['members']:

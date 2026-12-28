@@ -128,6 +128,14 @@ class AnalyzeTest(unittest.TestCase):
         self.assertAlmostEqual(ct.ed_cursor(dict(confidence='high', meas_offset=1250.0)), 1249.9)
         self.assertAlmostEqual(ct.ed_cursor(dict(confidence='medium', meas_offset=1250.0)), 1249.9)
 
+    def test_ed_suspect_flags_backward_or_far_rows(self):
+        # ~5.27 s card spacing: a row < 3 s after the previous onset, or > 3 s
+        # from its own cue start, has locked onto the wrong card
+        self.assertTrue(ct.ed_suspect(dict(meas_onset=1344.0), 1343.0, 1347.0))
+        self.assertTrue(ct.ed_suspect(dict(meas_onset=1344.0), 1339.0, 1340.0))
+        self.assertFalse(ct.ed_suspect(dict(meas_onset=1344.0), 1339.0, 1344.0))
+        self.assertFalse(ct.ed_suspect(dict(meas_onset=None), 1343.0, 1347.0))
+
     def test_absent_frame_noise_raises_threshold_over_floor(self):
         # with sigma 4 noise on the absent frames the threshold must be the
         # 4*noise term (~0.15), not the 0.10 floor; the old lower-half MAD
