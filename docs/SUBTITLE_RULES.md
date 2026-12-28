@@ -76,16 +76,16 @@ Each entry in an override JSON list has this form:
 
 `retime_subs.py` runs `centre_cue_x` on every ASS/SSA output. It runs after
 the strip and before the overrides and the lift/layer step (the overrides come
-after it, so an explicit `pos` override keeps its x). The subtitle styles
-(`CENTRE_X_STYLES` = `def2` dialogue + `mactitle` sign cards) use a centre
-column as their effective alignment (numpad 2/5/8, legacy `\a2`/`\a6`/`\a10`).
-For these styles, the function rewrites the x of `\pos` and both x values of
-`\move` to `PlayResX/2`. The y value and every other tag stay.
+after it, so an explicit `pos` override keeps its x). It applies to every cue
+with a centre column as its effective alignment (numpad 2/5/8, legacy
+`\a2`/`\a6`/`\a10`), in all styles. This includes karaoke and end credits (user
+decision, 2026-12-28: do not move the end credits). The function rewrites the x
+of `\pos` and both x values of `\move` to `PlayResX/2`. The y value and every
+other tag stay.
 
 Source ASS files and some pos overrides carried an x that was tens of pixels
 off the midline (371-1046 on a 1440-wide script). The function skips cues with
-`\clip`/`\iclip`/`\org`. Karaoke and credit styles keep their layout
-(multi-column blocks).
+`\clip`/`\iclip`/`\org`.
 
 ## Japanese-text alignment rule (standing, 2026-12-27)
 
@@ -96,7 +96,7 @@ the Japanese text", covering "title cards and sign captions").
 - Applies to: title cards (episode-title card — `Karaoke Translation op` or a
   title `mactitle` — series `seriestitle`, next-episode title and badge, preview
   card) and sign captions (`mactitle` on-screen signs). Ordinary dialogue keeps
-  the centre column. ED credits/other credit styles keep their layout.
+  the centre column. So do the end credits and lyrics.
 - x = horizontal centre of the burned Japanese text block, measured on the
   plain frame at the cue midpoint (`title_align.py` row-block bbox): threshold
   luma >= 200; rows with >= 2% of width bright pixels group into blocks;

@@ -611,7 +611,7 @@ class CentreCueXTest(unittest.TestCase):
         self.assertIn('{\\pos(720,978.75)}Centred card', out)
         self.assertIn('Centred by style', out)
 
-    def test_karaoke_and_credit_styles_keep_their_x(self):
+    def test_karaoke_and_credit_styles_are_centred_too(self):
         text = (
             '[Script Info]\nPlayResX: 1440\nPlayResY: 1080\n\n[V4+ Styles]\n'
             'Format: Name, Alignment\nStyle: Kanji Karaoke op,8\nStyle: smallfont,2\n'
@@ -620,7 +620,10 @@ class CentreCueXTest(unittest.TestCase):
             'Dialogue: 0,0:00:01.00,0:00:02.00,Kanji Karaoke op,,0,0,0,,{\\pos(414,100)}Song\n'
             'Dialogue: 0,0:00:03.00,0:00:04.00,smallfont,,0,0,0,,{\\pos(614.25,900)}Credit\n'
             'Dialogue: 0,0:00:05.00,0:00:06.00,smallfont,,0,0,0,,{\\move(300,900,300,800)}Roll\n')
-        self.assertEqual(rs.centre_cue_x(text), text)
+        out = rs.centre_cue_x(text)
+        self.assertIn('{\\pos(720,100)}Song', out)
+        self.assertIn('{\\pos(720,900)}Credit', out)
+        self.assertIn('{\\move(720,900,720,800)}Roll', out)
 
     def test_convert_recentres_dialogue(self):
         text = self.ASS.replace('PlayResX: 1440', 'PlayResX: 1920').replace(

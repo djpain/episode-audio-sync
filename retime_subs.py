@@ -526,34 +526,32 @@ def _ass_layout(text):
 LEGACY_A_TO_AN = {'1': 1, '2': 2, '3': 3, '5': 7, '6': 8, '7': 9,
                   '9': 4, '10': 5, '11': 6}
 CENTRE_AN = (2, 5, 8)
-CENTRE_X_STYLES = DIALOGUE_STYLES + ('mactitle',)   # dialogue + translated sign cards
 POS_XY_TAG = re.compile(r'\\pos\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)')
 MOVE_TAG = re.compile(r'\\move\(\s*([^)]*)\)')
 CLIP_ORG_TAG = re.compile(r'\\(?:i?clip|org)\s*\(')
 
 
-def centre_cue_x(text, styles=CENTRE_X_STYLES):
+def centre_cue_x(text):
     """Centre centre-anchored subtitle cues on the PlayResX midline.
 
     Source ASS files place some cues' ``\\pos`` x tens of pixels off
-    PlayResX/2 (and pos overrides copied that x).  For the subtitle styles in
-    ``styles`` (dialogue and the ``mactitle`` sign cards) whose effective
-    alignment is a centre column (numpad 2/5/8; legacy ``\\a2``/``\\a6``/
+    PlayResX/2.  For every cue, karaoke and end credits included, whose
+    effective alignment is a centre column (numpad 2/5/8; legacy ``\\a2``/``\\a6``/
     ``\\a10``) rewrite the x of ``\\pos`` and both x values of ``\\move`` to
     PlayResX/2.  y and every other tag stay.  Cues with ``\\clip``/``\\iclip``/
-    ``\\org`` are left alone.  Karaoke and credit styles keep their layout.
+    ``\\org`` are left alone.
     """
     m = re.search(r'^PlayResX:\s*(\d+)', text, re.M | re.I)
     if not m:
         return text
     cx = int(m.group(1)) / 2.0
-    lines, fields, cues, _, style_align = _ass_layout(text)
+    lines, fields, cues, _, styles = _ass_layout(text)
     if not fields or 'style' not in fields or 'text' not in fields:
         return text
     ti = fields.index('text')
     changed = {}
     for c in cues:
-        if c['style'] not in styles or CLIP_ORG_TAG.search(c['text']):
+        if CLIP_ORG_TAG.search(c['text']):
             continue
         align = None
         m = AN_TAG.search(c['text'])
@@ -564,7 +562,7 @@ def centre_cue_x(text, styles=CENTRE_X_STYLES):
             if m:
                 align = LEGACY_A_TO_AN.get(m.group(1))
         if align is None:
-            align = style_align.get(c['style'], 2)
+            align = styles.get(c['style'], 2)
         if align not in CENTRE_AN:
             continue
         new = POS_XY_TAG.sub(lambda g: '\\pos(%g,%s)' % (cx, g.group(2)),

@@ -335,10 +335,9 @@ User preferences (seen so far, applies to every episode):
 - **Centring rule (2026-12-26, commit `0098771`)**: `retime_subs.centre_cue_x`
   runs on every ASS output after the overrides and before the lift or layer
   step. It applies to centre-anchored cues (numpad 2/5/8, legacy
-  `\a2`/`\a6`/`\a10`) in the `def2` dialogue and `mactitle` sign-card styles. For
+  `\a2`/`\a6`/`\a10`) in all styles, karaoke and end credits included. For
   these cues it rewrites the `\pos` x (and both `\move` x values) to PlayResX/2,
-  and y stays. It skips `\clip`/`\iclip`/`\org` cues and does not touch karaoke
-  or credit styles. Source ASS files and some pos overrides had x 675-754
+  and y stays. It skips `\clip`/`\iclip`/`\org` cues. Source ASS files and some pos overrides had x 675-754
   (dialogue) and 371-1046 (cards) on a 1440 script. All five episodes are
   rebuilt, and 7 override x values are set to 720 (ep1 x2, ep2 x2, ep3 x1,
   ep4 x2).
@@ -528,12 +527,15 @@ and are untouched.
 
 ## 2026-12-28 - code review fixes
 
-- `centre_cue_x` moved every centre-anchored style, not only `def2` and
-  `mactitle`. Karaoke and credits now keep their source x (user decision). The
-  ep1-10 work ASS files were built before this fix and need a rebuild.
-- The ep4/ep5 title overrides (5 entries, 4 files) carry the old
-  `\pos(720,...)` in their `text`, so they match 0 cues after the fix. Remove the
-  leading tags from `text` before rebuilding those episodes.
+- `centre_cue_x` centres every centre-anchored style, karaoke and end credits
+  included. The review commit limited it to `def2` and `mactitle`, which moved
+  the end credits. That part is reverted (user, 2026-12-28: the end credits are
+  correct, do not move them). The code gives the same cues as the ep1-10 work
+  ASS files, so no rebuild is necessary. The ep1 override files also have `pos`
+  entries for the end credits. They are redundant but harmless.
+- ep1 calendar card (three `Karaoke Translation op` cues, both tracks):
+  155.69-159.23 -> 156.26-160.10. The burned-in text fades, so the times are the
+  50% points of the fades. `card_timing.py` does not measure this card.
 - Checks that passed bad results now fail: short synced audio, side clipping,
   signs cut by the scan window, a failed final rename, `--only` with no match,
   and overrides that end before they start.
