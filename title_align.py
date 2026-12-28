@@ -7,7 +7,7 @@ Japanese text block.  Sign captions (mactitle) get their x from
 sign_overrides.py; this tool does the title cards.
 
     uv run python title_align.py VIDEO ASS --out OUT.json
-        [--styles "Karaoke Translation op,seriestitle"] [--name TITLE]
+        [--styles "Karaoke Translation op,*[!c]title"] [--name TITLE]
         [--text SUBSTR] [--deadband 4] [--thr 200]
 
 VIDEO is on the subtitle timeline (the muxed multi.mkv, or the target mkv).
@@ -17,11 +17,14 @@ thresholded (luma >= --thr), split into row blocks, and the block nearest the
 cue's own y anchor is taken as the Japanese text; x = its column centre scaled
 to PlayResX.  |x - PlayResX/2| <= deadband keeps the default centre.
 
-Cue selection: styles in --styles (case-insensitive), plus any cue whose Name
+Cue selection: styles in --styles (case-insensitive, wildcards allowed; the
+default takes any series-title style but not ``mactitle``), any ``mactitle`` cue
+in the top half of the frame, plus any cue whose Name
 field contains --name (default TITLE, the next-episode cards) and any cue
 whose text contains "Preview of the Next Episode".
 """
 import argparse
+import fnmatch
 import json
 import re
 import subprocess
@@ -158,7 +161,7 @@ def main():
     ap.add_argument('video')
     ap.add_argument('ass')
     ap.add_argument('--out', help='write pos overrides JSON here')
-    ap.add_argument('--styles', default='Karaoke Translation op,seriestitle')
+    ap.add_argument('--styles', default='Karaoke Translation op,*[!c]title')
     ap.add_argument('--name', default='TITLE:',
                     help='select cues whose Name field contains this')
     ap.add_argument('--text', default=None, help='select cues containing this')
@@ -179,7 +182,8 @@ def main():
         mp = POS_XY.search(c['raw'])
         top_mactitle = (c['style'].lower() == 'mactitle' and mp
                         and float(mp.group(2)) < res_y / 2.0)
-        if (c['style'].lower() in styles or top_mactitle
+        if (any(fnmatch.fnmatchcase(c['style'].lower(), s) for s in styles)
+                or top_mactitle
                 or (a.name and a.name.lower() in c['name'].lower())
                 or 'preview of the next episode' in c['text'].lower()
                 or (a.text and a.text.lower() in c['text'].lower())):

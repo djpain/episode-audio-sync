@@ -104,7 +104,7 @@ def kind_of(c, res_y):
         return 'title'
     if 'preview of the next episode' in tx:
         return 'preview'
-    if st == 'smallfont' and 'sample series title' in tx:
+    if st == 'smallfont' and re.search(r'\bepisode \d+\s*$', tx):   # series title + number
         return 'next'
     if st == 'def2' and 'TITLE' in nm:
         return 'next'

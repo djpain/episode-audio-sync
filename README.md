@@ -316,7 +316,7 @@ to PlayResX), y = the cue's current anchor (its `\pos`, else the style's bottom
 anchor `PlayResY - MarginV`). A `pos`-only entry is written when the timing
 shift is within `--min-shift` but the x is more than 4 px off centre.
 `title_align.py VIDEO ASS --out FILE` does the same for title cards
-(`Karaoke Translation op`, `seriestitle`, a `TITLE:` name, a top-half `mactitle`
+(`Karaoke Translation op`, the series-title style, a `TITLE:` name, a top-half `mactitle`
 title, the preview card): it measures the row-block bbox of the burned
 Japanese block on the plain frame at the cue midpoint.
 

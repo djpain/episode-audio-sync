@@ -49,7 +49,7 @@ class BlockPickScaleTest(unittest.TestCase):
 class TitlePositionTest(unittest.TestCase):
     """The rule moves x only: y must stay where the cue renders now."""
 
-    def overrides(self, text_field, alignment=2, marginv=0):
+    def overrides(self, text_field, alignment=2, marginv=0, style='SeriesTitle'):
         import contextlib
         import io
         import json
@@ -63,10 +63,10 @@ class TitlePositionTest(unittest.TestCase):
             ass, out = Path(td) / 'a.ass', Path(td) / 'o.json'
             ass.write_text(
                 '[Script Info]\nPlayResX: 1440\nPlayResY: 1080\n\n[V4+ Styles]\n'
-                'Format: Name, Alignment, MarginV\nStyle: SeriesTitle,%d,60\n\n[Events]\n'
+                'Format: Name, Alignment, MarginV\nStyle: %s,%d,60\n\n[Events]\n'
                 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, '
-                'Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,SeriesTitle,,0,0,%d,,%s\n'
-                % (alignment, marginv, text_field))
+                'Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,%s,,0,0,%d,,%s\n'
+                % (style, alignment, style, marginv, text_field))
             argv = ['ta', 'v.mkv', str(ass), '--out', str(out)]
             with mock.patch.object(ta, 'frame', lambda v, t: im), \
                     mock.patch.object(sys, 'argv', argv), \
@@ -88,6 +88,11 @@ class TitlePositionTest(unittest.TestCase):
         self.assertEqual(self.overrides('{\\an8}Title'), [])
         self.assertEqual(self.overrides('{\\a6}Title'), [])
         self.assertEqual(self.overrides('{\\move(720,300,720,900)}Title'), [])
+
+    def test_default_styles_skip_bottom_sign_captions(self):
+        with self.assertRaisesRegex(SystemExit, 'no title-card cues matched'):
+            self.overrides('{\\pos(720,900)}Sign', style='mactitle')
+        self.assertEqual(len(self.overrides('{\\pos(720,900)}Name', style='OtherTitle')), 1)
 
 
 if __name__ == '__main__':

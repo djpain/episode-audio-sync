@@ -7,7 +7,11 @@ new analysis.
 
 Real episode paths, file names and track titles stay in the gitignored `local/`
 folder (`local/epNNN.tsv`, `local/epNNN_subs_*.json`). This tracked file uses
-neutral labels (`src1`, `src2`, `sub1`, `sub2`).
+neutral labels (`src1`, `src2`, `sub1`, `sub2`). `DATA/` is the private data
+folder and `PROJECT_RULES.md` is its rules file. `seriestitle` stands for the
+series-title style of the source ASS. Do not write show, episode, character,
+release-group or source file names, or local paths, in a tracked file or a
+commit message.
 
 ## Environments
 
@@ -286,8 +290,8 @@ User preferences (seen so far, applies to every episode):
 
   `retime_subs.Mapper` now honours plan-declared source cuts (`source_cuts`, or a
   `review` entry with `splice` + "skip" reason) at any gap size (commit
-  `61525aa`). The per-episode lift switch is `retime_subs.py --no-lift` or the
-  manifest `subs_lift=0` (commit `c030198`, 137 tests). On 2026-12-25 the old
+  `370bee5`). The per-episode lift switch is `retime_subs.py --no-lift` or the
+  manifest `subs_lift=0` (commit `db96a10`, 137 tests). On 2026-12-25 the old
   backups and review dirs for ep1 and ep5 were removed at the user's request.
   Per-episode state: `DATA/PROJECT_RULES.md`.
 - **Visual-merge rule (2026-12-26, standing)**: a merge is dialogue ink that
@@ -332,7 +336,7 @@ User preferences (seen so far, applies to every episode):
   the name card. Per-episode settings:
   `DATA/PROJECT_RULES.md` ("Per-episode settings (recorded
   2026-12-25)").
-- **Centring rule (2026-12-26, commit `0098771`)**: `retime_subs.centre_cue_x`
+- **Centring rule (2026-12-26, commit `fee37e8`)**: `retime_subs.centre_cue_x`
   runs on every ASS output after the overrides and before the lift or layer
   step. It applies to centre-anchored cues (numpad 2/5/8, legacy
   `\a2`/`\a6`/`\a10`) in all styles, karaoke and end credits included. For
@@ -398,7 +402,7 @@ User preferences (seen so far, applies to every episode):
     390/382 cues kept, 0 dropped). A source→target plan would drop 25/22 cues.
   - Placement (new no-top rule): sub1 raw carried `{\an8}` on 25 def2 cues;
     `--no-lift` now strips source top alignment (`retime_subs.strip_dialogue_top_alignment`,
-    commit d1cbc18). After the strip, 19 new def2 `pos` overrides sub1 (lowest y
+    commit da24f9d). After the strip, 19 new def2 `pos` overrides sub1 (lowest y
     with 0 overlap vs cards; 10:06.27 → y 900 and 4:38.66 → y 965 are the
     highest) + 3 sub2 from the earlier merge scan. Final: dialogue-overlap 0/0
     both, scan_all 0 both, clipped 0 both, centre max |off| 7.0 px.
@@ -407,7 +411,7 @@ User preferences (seen so far, applies to every episode):
   - Output `target.multi.mkv` (3,113,273,004 B).
     Backups and `/tmp` scratch deleted 2026-12-27 at the user's request; ep6
     final.
-- **Pipeline fix (2026-12-27, commit 88737a0)**: the subs2 `Video File:` header
+- **Pipeline fix (2026-12-27, commit 623c61d)**: the subs2 `Video File:` header
   check runs only on the copy path; a retimed subs2 is exempt (ep6 sub2 names a
   foreign editor file). Tests in `tests/test_pipeline_subs.py`.
 - **No cover image in outputs (2026-12-27, user)**: all five episode MKVs no
@@ -448,7 +452,7 @@ User preferences (seen so far, applies to every episode):
 
   The ep5 rebuild also applied the pending centring pass
   (karaoke/smallfont/credits x -> 720, 17 sub1 / 19 sub2 non-title lines), because
-  its work ASS predated commit `0098771`. The work ASS of ep2 is still
+  its work ASS predated commit `fee37e8`. The work ASS of ep2 is still
   pre-centring (a 34-line diff if it regenerates), which is flagged and not
   touched. Backups now on disk: `ep1/...multi.mkv.prev`,
   `ep5/...multi.mkv.prev`, and the four override JSONs `.bak-titlecard`.
@@ -480,7 +484,7 @@ and are untouched.
 
 ## 2026-12-28 — ep6 prompt retired, old backups deleted
 
-- `The old ep6 prompt file` deleted at the user's request; its standing rules were
+- The old ep6 prompt file was deleted at the user's request; its standing rules were
   migrated into `DATA/PROJECT_RULES.md` "User rules" 14-16
   (build/verify workflow + verify_sync thresholds, vision/model rules, redo
   procedure). `PROJECT_RULES.md` is the canonical rules file.
