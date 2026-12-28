@@ -481,11 +481,16 @@ def moves_cue(d_start, d_end, tol=0.05):
     return any(d is not None and abs(d) > tol for d in (d_start, d_end))
 
 
-def sheet_times(meas):
+def sheet_times(meas, dur=None):
     s, e = meas.get('meas_onset'), meas.get('meas_offset')
     if s is None or e is None:
         return None
-    return sorted({round(v, 2) for v in (s - 0.2, s, s + 0.2, e - 0.2, e, e + 0.2)})
+    ts = sorted({round(v, 2) for v in (s - 0.2, s, s + 0.2, e - 0.2, e, e + 0.2)})
+    if dur is not None:
+        # a time past EOF makes ffmpeg exit 0 without writing a frame -> the
+        # sheet build crashed on Image.open; drop those cells instead
+        ts = [t for t in ts if 0 < t < dur - 0.02]
+    return ts
 
 
 def run_manifest(manifest, out=None, sheets=None, kinds=KINDS, win=3.0,
@@ -549,7 +554,7 @@ def run_manifest(manifest, out=None, sheets=None, kinds=KINDS, win=3.0,
             meas['confidence'],
             (' [' + ','.join(meas['flags']) + ']') if meas['flags'] else ''))
         if sheets and (meas['confidence'] != 'high' or moved):
-            ts = sheet_times(meas)
+            ts = sheet_times(meas, dur)
             if ts:
                 name = 'ep%03d_card_%s_%04d.png' % (int(ep), card['kind'], int(round(card['start'])))
                 cs.make_sheet(video, ts, str(Path(sheets) / name), cols=3,

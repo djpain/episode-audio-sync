@@ -115,6 +115,12 @@ class AnalyzeTest(unittest.TestCase):
         self.assertTrue(ct.moves_cue(0.2, None))
         self.assertTrue(ct.moves_cue(None, -0.1))
 
+    def test_sheet_times_clipped_to_duration(self):
+        # a cell past EOF makes ffmpeg write nothing and Image.open crash
+        meas = dict(meas_onset=1350.0, meas_offset=1353.7)
+        self.assertEqual(ct.sheet_times(meas, dur=1353.75),
+                         [1349.8, 1350.0, 1350.2, 1353.5, 1353.7])
+
     def test_absent_frame_noise_raises_threshold_over_floor(self):
         # with sigma 4 noise on the absent frames the threshold must be the
         # 4*noise term (~0.15), not the 0.10 floor; the old lower-half MAD
