@@ -496,11 +496,12 @@ and are untouched.
 
 ## 2026-12-28 - card_timing.py (one shared card-timing scanner)
 
-- New repo script `card_timing.py` (+ `tests/test_card_timing.py`, 16
-  synthetic tests; full suite 174 passed). Manifest-driven: reads
+- New repo script `card_timing.py` (+ `tests/test_card_timing.py`, 20
+  synthetic tests; full suite 178 passed). Manifest-driven: reads
   `work/epNNN/subtitles.ass` / `subtitles2.ass` and the track override JSONs,
-  writes `local/ep00N_card_proposals.json` and contact sheets for non-high
-  rows. Proposals only - never edits overrides, ASS or muxes.
+  writes `local/ep00N_card_proposals.json` and contact sheets (every non-high
+  row, plus any high row that would move a cue by |d| > 0.05 s; sheet cells
+  past EOF are dropped). Proposals only - never edits overrides, ASS or muxes.
 - Method: temporal-median text mask + ring contrast, visible = max(0.10,
   4*MAD/contrast), rule-5 edge midpoints, ED cards matched in sequence order,
   both tracks share one measurement per burned card.
@@ -510,6 +511,13 @@ and are untouched.
   `eof_bounded` (confidence kept, not `window_edge`).
 - Zero-pad the manifest path (`printf 'local/ep%03d.tsv' N`); a shell loop over
   `local/ep00$n.tsv` makes `local/ep0010.tsv` and crashes at ep10.
+- ED sequence cursor (previous card's offset - 0.1) only advances from
+  high/medium rows and is clamped to the next cue's start (`ed_cursor`,
+  `ed_search_lo`): a low span_mismatch overrun used to shift the following
+  ED cards by one (ep5) or pick the wrong card (ep8, ep10).
+- First full run 2026-12-28: all 10 proposals regenerated with `card_timing.py`,
+  56 contact sheets; output is deterministic (ep6 identical across two runs).
+  The five agent scanners were deleted on user approval (2026-12-28).
 - ep1-7 trial run (2026-12-28, outputs in /tmp/ep0NN_ct.json only): ep1 title
   1325.28-1330.62 (fade), ep1 preview 1422.48-1424.23, ep6 title 1329.75-1334.73,
   ep6 preview 1334.99-1336.94, ep6 next 1351.43-1354.88, ep2 preview

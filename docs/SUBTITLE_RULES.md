@@ -287,7 +287,15 @@ Method (native rate, `-copyts` absolute PTS):
   measurement and both tracks share the numbers. ED cards are matched in
   sequence order (the ref search starts at the previous ED card's offset), not
   by nearest time — ep1 ED cues run up to 2.5 s early against 5.27 s card
-  spacing.
+  spacing. The sequence cursor (`ed_cursor`) only advances from a clean
+  (high/medium) row and its search start is clamped to no later than the cue
+  start (`ed_search_lo`): a low span_mismatch overrun must not push the next
+  card's search past that card (ep5 off-by-one, ep8/ep10 wrong card).
+
+Contact sheets (`--sheets`) are written for every non-high row and for any
+high row that would move a cue by |d| > 0.05 s (`moves_cue`); cells at or past
+EOF are dropped (`sheet_times(meas, dur)` — ffmpeg exits 0 without a frame
+past EOF and the sheet build crashes).
 
 Confidence: `high` clean edges, no flags — a next-episode card that runs to the
 end of the file carries `eof_bounded` and keeps its confidence (bounded by EOF,
