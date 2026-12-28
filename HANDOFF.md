@@ -496,8 +496,8 @@ and are untouched.
 
 ## 2026-12-28 - card_timing.py (one shared card-timing scanner)
 
-- New repo script `card_timing.py` (+ `tests/test_card_timing.py`, 19
-  synthetic tests; full suite 177 passed). Manifest-driven: reads
+- New repo script `card_timing.py` (+ `tests/test_card_timing.py`, 20
+  synthetic tests; full suite 178 passed). Manifest-driven: reads
   `work/epNNN/subtitles.ass` / `subtitles2.ass` and the track override JSONs,
   writes `local/ep00N_card_proposals.json` and contact sheets (every non-high
   row, plus any high row that would move a cue by |d| > 0.05 s; sheet cells
