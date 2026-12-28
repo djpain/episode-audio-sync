@@ -106,7 +106,12 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(ct.noise_threshold(np.zeros(50), 100.0), ct.VIS_MIN)
         rng = np.random.default_rng(0)
         noisy = rng.normal(0.0, 3.0, 200)
-        self.assertGreater(ct.noise_threshold(noisy, 100.0), ct.VIS_MIN)
+        thr = ct.noise_threshold(noisy, 100.0)
+        # two-sided bound (sigma 3, contrast 100 -> 4*MAD/contrast ~ 0.117):
+        # catches an over-estimated noise floor too, and a lowered-contrast
+        # mutation (~0.58) goes red
+        self.assertGreater(thr, ct.VIS_MIN)
+        self.assertLess(thr, 0.2)
 
     def test_moves_cue_threshold_for_sheets(self):
         # a high-confidence row still needs a sheet when it would move the cue
