@@ -539,9 +539,7 @@ def run_manifest(manifest, out=None, sheets=None, kinds=KINDS, win=3.0,
         search_lo = cursor if (card['kind'] == 'ed' and cursor is not None) else None
         meas = measure_card(video, size, dur, card, win, thr, search_lo=search_lo)
         if card['kind'] == 'ed':
-            nc = ed_cursor(meas)
-            if nc is not None:
-                cursor = nc
+            cursor = ed_cursor(meas)   # None on a low/none row: reset the search
         moved = False
         for label, grp in card['members']:
             for c in grp['cues']:
