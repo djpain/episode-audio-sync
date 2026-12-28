@@ -259,6 +259,9 @@ private scanners gave five onset definitions and `method_disagreement`).
         [--work work] [--kinds title,ed,preview,next] \
         [--win 3.0] [--thr 175] [--min-t 1180]
 
+    # zero-pad the manifest path: printf 'local/ep%03d.tsv' N
+    # (a loop over local/ep00$n.tsv makes local/ep0010.tsv and crashes at ep10)
+
 It reads `work/epNNN/subtitles.ass` (sub1) and `subtitles2.ass` (sub2) — the
 manifest `subs`/`subs2` columns are raw source ASS on the pre-sync timeline —
 and the per-track override JSON for `old_start`. Writes the proposals JSON and
@@ -286,13 +289,20 @@ Method (native rate, `-copyts` absolute PTS):
   by nearest time — ep1 ED cues run up to 2.5 s early against 5.27 s card
   spacing.
 
-Confidence: `high` clean edges, no flags; `medium` fade (`t50 - onset > 0.15 s`);
-`low` `window_edge` or `span_mismatch` (cue window much shorter/longer than
-the measured card); `none` `low_contrast` / `no_ref` / `no_mask` (usually
-sub2-only overlay credits, which are not burned in). ED credit cards
-cross-dissolve without a dark gap, so the mask walk can run into the next card:
-those rows carry `span_mismatch`/`window_edge` — read the contact sheet, do not
-treat them as a clean number.
+Confidence: `high` clean edges, no flags — a next-episode card that runs to the
+end of the file carries `eof_bounded` and keeps its confidence (bounded by EOF,
+not a window edge); `medium` fade (`t50 - onset > 0.15 s`); `low` `window_edge`
+or `span_mismatch` (cue window much shorter/longer than the measured card);
+`none` `low_contrast` / `no_ref` / `no_mask`. ED credit cards cross-dissolve
+without a dark gap, so the mask walk can run into the next card: those rows
+carry `span_mismatch`/`window_edge` — read the contact sheet, do not treat them
+as a clean number.
+
+Not measured at all: sub2-only staff credit overlays (`Translation: …`,
+`Time Editing: …`, `Additional Editing: …`) — `smallfont` cues anchored at the
+top of the frame (`pos` y below 10 % of PlayResY, y ≈ 27–58 on 1080). They are
+not burned into the picture: classified `credit`, not in `KINDS`, so they get
+no records.
 
 Output: one record per cue per track — `track` (`sub1`/`sub2`), `kind`
 (`title`/`ed`/`preview`/`next`), `style`, `old_start`, `text_plain`,

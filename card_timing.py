@@ -24,10 +24,14 @@ Method (per burned card, native frame rate, absolute PTS via -copyts):
   offset   midpoint of the last visible and first absent frame
   t50      first frame at >= 50 % of the plateau (information only)
 
-Confidence: high = clean edge, no flags; medium = fade (onset->t50 > 0.15 s);
+Confidence: high = clean edge, no flags (a card that runs to EOF gets the
+eof_bounded flag and keeps its confidence); medium = fade (onset->t50 > 0.15 s);
 low = window_edge (card runs past the scan window) or span_mismatch (cue
 window much longer/shorter than the measured card); none = low_contrast, no_ref,
-no_mask (usually sub2-only overlay credits that are not burned in the video).
+no_mask.  sub2-only staff credit overlays anchored at the top of the frame
+(smallfont, pos y < 10 % of PlayResY) are kind 'credit' and are not measured:
+they are not burned into the picture.  Zero-pad the manifest name
+(local/ep%03d.tsv) - local/ep00$n.tsv crashes at ep10.
 
 Cards are clustered per track (cues within 0.3 s: multi-line credits) and the
 clusters of both tracks merged when their cue windows overlap by >= 50 % of the
