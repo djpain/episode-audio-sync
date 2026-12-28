@@ -188,12 +188,11 @@ class Mapper:
                 et = 'clipped: end in removed source'
 
         if j > i:
-            gap = any(segs[k][0] > segs[k - 1][1] + JITTER_GAP
-                      or self._is_declared_cut(segs[k][3])
-                      for k in range(i + 1, j + 1))
-            if gap:
-                te = segs[i][4]
-                j = i
+            cut = next((k for k in range(i + 1, j + 1)
+                        if segs[k][0] > segs[k - 1][1] + JITTER_GAP
+                        or self._is_declared_cut(segs[k][3])), None)
+            if cut is not None:
+                te = segs[cut - 1][4]
                 et = 'clipped: crosses source cut'
         elif j < i:
             return None, 'dropped: end before start'
@@ -398,8 +397,8 @@ def apply_overrides(text, overrides):
     Each override is a dict with 'style', 'text' (substring of the cue text),
     'old_start' (seconds, in the post-plan timeline) and optional 'start' /
     'end' (seconds), 'pos' (x,y) and 'nowrap' (true adds \\q2).  Every override
-    must match exactly one Dialogue cue; otherwise ValueError is raised so
-    nothing partial is written.
+    must match exactly one Dialogue cue, and new times must leave the end after
+    the start; otherwise ValueError is raised so nothing partial is written.
     """
     lines = text.splitlines(keepends=True)
     hits = [0] * len(overrides)
@@ -421,6 +420,11 @@ def apply_overrides(text, overrides):
                         f[1] = ass_time(float(ov['start']))
                     if 'end' in ov:
                         f[2] = ass_time(float(ov['end']))
+                    if ('start' in ov or 'end' in ov) and \
+                            parse_clock(f[2]) <= parse_clock(f[1]):
+                        raise ValueError(
+                            f'override #{i}: end is not after start '
+                            f'({f[1].strip()} -> {f[2].strip()}): {ov}')
                     if 'pos' in ov:
                         f[9] = set_position(f[9], ov['pos'])
                     if ov.get('nowrap'):
@@ -504,7 +508,7 @@ def _ass_layout(text):
                     ys.append(float(tok))
                 except ValueError:
                     pass
-            ys = ys[1::2]
+            ys = ys[:4][1::2]      # \move(x1,y1,x2,y2,t1,t2): the times are not y
             if ys:
                 return any(y >= res_y / 2.0 for y in ys)
         m = AN_TAG.search(c['text'])
@@ -543,7 +547,7 @@ def centre_cue_x(text, styles=CENTRE_X_STYLES):
     if not m:
         return text
     cx = int(m.group(1)) / 2.0
-    lines, fields, cues, _, styles = _ass_layout(text)
+    lines, fields, cues, _, style_align = _ass_layout(text)
     if not fields or 'style' not in fields or 'text' not in fields:
         return text
     ti = fields.index('text')
@@ -560,7 +564,7 @@ def centre_cue_x(text, styles=CENTRE_X_STYLES):
             if m:
                 align = LEGACY_A_TO_AN.get(m.group(1))
         if align is None:
-            align = styles.get(c['style'], 2)
+            align = style_align.get(c['style'], 2)
         if align not in CENTRE_AN:
             continue
         new = POS_XY_TAG.sub(lambda g: '\\pos(%g,%s)' % (cx, g.group(2)),

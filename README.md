@@ -347,7 +347,7 @@ included). It is a screen, not a text detector: bright artwork gives false
 hits and dim or coloured text can be missed.
 
 The audit also reports `clipped=yes` when any subtitle band touches the frame
-edge (row 0 or the last row) at any sample. That is a sign that is cut off or
+edge (top, bottom, left or right) at any sample. That is a sign that is cut off or
 wraps off the bottom. Fix it with a `nowrap` or `pos` override. Look at every
 hit with your eye. Also look at the whole cue interval and at the clipping,
 not only the count.
@@ -619,7 +619,7 @@ The dev dependency group also has `pytest`, which runs the same tests:
 .venv/bin/python -m pytest tests -q
 ```
 
-146 unit tests pass (2026-12-27):
+223 unit tests pass (2026-12-28):
 
 - 6 tests for the uv environment (`test_env.py`): `sync-episodes.sh` uses
   the project Python and the repo autosync wrapper, the environment variables
@@ -627,7 +627,7 @@ The dev dependency group also has `pytest`, which runs the same tests:
   a missing checkout, `bin/python-whisper` adds the CUDA library folders
   without empty path entries, and `pyproject.toml` declares the base packages
   and the whisper extra.
-- 43 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
+- 55 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
   joins, cuts, dropped cues, clamping, tiny plan-gap jitter vs real cut vs
   declared cut, `--no-lift` (the script raises the dialogue Layer above
   overlapping bottom text), SRT numbering/renumbering, ASS preservation,
@@ -635,7 +635,7 @@ The dev dependency group also has `pytest`, which runs the same tests:
   repeatable CLI), bottom-text top lift (any overlap, positioned lower-half
   dialogue repositioned, top-half untouched, SRT skip), reading-time flags and
   small/large source overlaps.
-- 3 tests for `refine_plan.py`: constant lag, speed drift and step split.
+- 7 tests for `refine_plan.py`: constant lag, speed drift and step split.
 - 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
   clamping at both ends, snapping in removed material, chapter ends and
   ffmetadata output.
@@ -647,25 +647,31 @@ The dev dependency group also has `pytest`, which runs the same tests:
   container whose samples are only 16-bit aligned), a lossy AAC source that
   stays 16 despite a full-precision extract, a 24-bit target forcing 24-bit,
   and an undecodable file failing.
-- 19 tests for `sign_overrides.py`: cue parsing, cue windows and merge
+- 25 tests for `sign_overrides.py`: cue parsing, cue windows and merge
   intervals, event matching/skip, fade/shared flags, min-shift skipping,
   apply-check round trip and mask edge cases.
-- 23 tests for `sign_collisions.py`: row banding, sample times, collision
+- 30 tests for `sign_collisions.py`: row banding, sample times, collision
   stats (lower half only), edge-clipping flags, cue picking/ambiguity,
   position rewrite incl. CRLF line endings, PlayResX parsing, and the
   `--dialogue-overlap` scan (mask dilation, occlusion, pair/time helpers,
   alpha hiding).
 - 5 tests for `contact_sheet.py`: window time stepping, edge-review time
   pairs, and argument validation.
-- 7 tests for the `subs` stage (`test_pipeline_subs.py`): legacy 16-column
+- 12 tests for `sync-episodes.sh` (`test_pipeline_subs.py`): final rename failure, `--only`
+  matching, and the `subs` stage: legacy 16-column
   copy, plan+overrides retime on both tracks, overrides without a plan,
   missing plan/override failure and no partial output, and marker
   invalidation when an input file changes.
-- 7 tests for `fit_subs.py`: cue parsing, robust linear fit, plan/mapper agreement,
+- 12 tests for `fit_subs.py`: cue parsing, robust linear fit, plan/mapper agreement,
   chapter-shift detection, Whisper onset filtering, baseline shift and
   `--chapters` range parsing.
 - 6 tests for `song_overrides.py`: lag fit and minimum points, time mapping,
   override pairing and count/text mismatch errors.
+- 27 tests for `card_timing.py`: edges, fades and flags, card kinds and grouping,
+  override lookup and loading.
+- 7 tests for `title_align.py`: text blocks, scaling and the kept y anchor.
+- 3 tests for `verify_sync.py`: a synced track that ends early fails.
+- 1 test for `visual_check.py`: a review clip shows the cues of its own time.
 - 6 tests for `verify_subs.py`: cue filtering, utterance onsets (gaps, pauses,
   segment starts), match/summary, uncovered speech and cache reuse.
 

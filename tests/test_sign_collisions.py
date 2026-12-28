@@ -84,9 +84,25 @@ class CollisionStatsTest(unittest.TestCase):
         st = self.sc.collision_stats(plain, sub)
         self.assertTrue(st['clipped'])
 
+    def test_clipped_when_mask_reaches_last_column(self):
+        plain, sub = self._frames()
+        sub[60:90, 30:60] = 255       # runs into column 59 (w-1)
+        self.assertTrue(self.sc.collision_stats(plain, sub)['clipped'])
+
+    def test_clipped_when_mask_reaches_first_column(self):
+        plain, sub = self._frames()
+        sub[60:90, 0:30] = 255
+        self.assertTrue(self.sc.collision_stats(plain, sub)['clipped'])
+
+    def test_clipped_when_thin_stroke_reaches_side(self):
+        plain, sub = self._frames()
+        sub[60:90, 10:40] = 255
+        sub[70:78, 40:60] = 255       # a dash: only 8 rows high at the edge
+        self.assertTrue(self.sc.collision_stats(plain, sub)['clipped'])
+
     def test_not_clipped_when_band_inside_frame(self):
         plain, sub = self._frames()
-        sub[60:70, 20:60] = 255
+        sub[60:70, 20:50] = 255
         st = self.sc.collision_stats(plain, sub)
         self.assertFalse(st['clipped'])
 
@@ -153,6 +169,58 @@ class PlayResTest(unittest.TestCase):
         import sign_collisions as sc
         self.assertEqual(sc.playres_x('PlayResX: 1440\nPlayResY: 1080\n'), 1440)
         self.assertIsNone(sc.playres_x('no resolution here'))
+
+
+@unittest.skipIf(np is None, 'numpy not installed')
+class TryYTest(unittest.TestCase):
+    HEAD = ('[Script Info]\nPlayResX: 1440\nPlayResY: 1080\n\n[Events]\n'
+            'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, '
+            'Effect, Text\n')
+
+    def rendered(self, cue_text, *extra, head=HEAD):
+        """ASS text main() hands to the renderer for --try-y 1050."""
+        import contextlib
+        import io
+        import tempfile
+        from unittest import mock
+        import sign_collisions as sc
+        seen = []
+
+        class FakeRenderer:            # stands in for ffmpeg only
+            def __init__(self, video, fonts=None):
+                pass
+
+            def set_ass(self, text):
+                seen.append(text)
+
+            def frame(self, t, with_subs):
+                return np.zeros((100, 60, 3), np.uint8)
+
+        with tempfile.TemporaryDirectory() as td:
+            ass = Path(td) / 'a.ass'
+            ass.write_text(head + 'Dialogue: 0,0:00:01.00,0:00:03.00,seriestitle,,0,0,0,,'
+                           + cue_text + '\n')
+            argv = ['sc', 'v.mkv', str(ass), '--style', 'seriestitle', '--cue', 'Sample',
+                    '--try-y', '1050', *extra]
+            with mock.patch.object(sc, 'Renderer', FakeRenderer), \
+                    mock.patch.object(sys, 'argv', argv), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                sc.main()
+        return seen[0]
+
+    def test_keeps_the_cues_own_x(self):
+        self.assertIn('\\pos(1023.5,1050)', self.rendered('{\\pos(1023.5,978)}Sample'))
+
+    def test_centres_a_cue_without_pos(self):
+        self.assertIn('\\pos(720,1050)', self.rendered('Sample'))
+
+    def test_explicit_x_wins(self):
+        self.assertIn('\\pos(800,1050)',
+                      self.rendered('{\\pos(1023.5,978)}Sample', '--x', '800'))
+
+    def test_no_playres_and_no_pos_needs_x(self):
+        with self.assertRaisesRegex(SystemExit, 'pass --x'):
+            self.rendered('Sample', head=self.HEAD.replace('PlayResX: 1440\n', ''))
 
 
 if __name__ == '__main__':

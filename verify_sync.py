@@ -9,7 +9,8 @@ across the whole episode, skipping windows that cross plan joins. Writes
 WORKDIR/verify.json and exits 1 if any track fails.
 
 Pass: reliable windows >= 50% (at least 30), median |lag| <= 5 ms,
-p95 |lag| <= 20 ms, max |lag| <= 60 ms. Two correlators are tried: waveform
+p95 |lag| <= 20 ms, max |lag| <= 60 ms, and the synced track must not end more
+than 0.5 s before the target. Two correlators are tried: waveform
 correlation when the two tracks share a master, onset-envelope correlation
 when only timing matches (different mixes); abs(corr) so an inverted-polarity
 source still matches. The better, more reliable mode wins.
@@ -29,6 +30,7 @@ SOS = butter(4, [200, 4000], 'band', fs=SR, output='sos')
 HOP = 32
 ENV_RATE = SR / HOP
 THRESH = dict(median_ms=5.0, p95_ms=20.0, max_ms=60.0, reliable=0.50, min_good=30)
+MAX_SHORT = 0.5   # seconds a synced track may end before the target
 MODES = {
     'wave': dict(rate=SR, win=2.0, step=1.0, max_shift=1.0, corr_min=0.8),
     'env': dict(rate=ENV_RATE, win=4.0, step=2.0, max_shift=2.5, corr_min=0.5),
@@ -146,7 +148,11 @@ def verify_label(label, synced, plan, ref_wave, ref_env, dur_limit):
             best = r
         if r['ok']:
             break
-    best.update(label=label, synced=str(synced),
+    short = dur_limit - len(x_wave) / SR
+    if short > MAX_SHORT:
+        best['ok'] = False
+        best['reason'] = f'synced track ends {short:.2f}s before the target'
+    best.update(label=label, synced=str(synced), short_s=round(short, 3),
                 warnings=plan.get('warnings', []),
                 review_count=len(plan.get('review', [])))
     return best
@@ -183,7 +189,8 @@ def main():
                   f"windows {r['good']}/{r['sampled']} reliable={r['reliable']} "
                   f"median={r['metrics']['median_ms']}ms p95={r['metrics']['p95_ms']}ms "
                   f"max={r['metrics']['max_ms']}ms"
-                  + (f" outliers={r['outliers']}" if r.get('outliers') else ''))
+                  + (f" outliers={r['outliers']}" if r.get('outliers') else '')
+                  + (f" ({r['reason']})" if r.get('reason') else ''))
         else:
             print(f"{label}: FAIL ({r.get('reason', 'no reliable windows')}; "
                   f"{r.get('good')}/{r.get('sampled')} windows)")

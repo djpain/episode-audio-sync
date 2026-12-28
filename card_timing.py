@@ -26,8 +26,9 @@ Method (per burned card, native frame rate, absolute PTS via -copyts):
 
 Confidence: high = clean edge, no flags (a card that runs to EOF gets the
 eof_bounded flag and keeps its confidence); medium = fade (onset->t50 > 0.15 s);
-low = window_edge (card runs past the scan window) or span_mismatch (cue
-window much longer/shorter than the measured card); none = low_contrast, no_ref,
+low = window_edge (card runs past the scan window), span_mismatch (cue
+window much longer/shorter than the measured card) or overlapping_card (another
+kind of card shares the screen); none = low_contrast, no_ref,
 no_mask.  sub2-only staff credit overlays anchored at the top of the frame
 (smallfont, pos y < 10 % of PlayResY) are kind 'credit' and are not measured:
 they are not burned into the picture.  Zero-pad the manifest name
@@ -124,7 +125,11 @@ def load_ass(path):
 
 
 def tail_groups(cues, res_y, want, min_t):
-    """Classified cue groups (one burned card each), merged when they overlap."""
+    """Classified cue groups (one burned card each), merged when they overlap.
+
+    Only cues of the same kind merge: a title card and a "to be continued"
+    line can share the screen and are different cards.
+    """
     sel = []
     for c in cues:
         if c['start'] < min_t:
@@ -135,9 +140,10 @@ def tail_groups(cues, res_y, want, min_t):
     sel.sort(key=lambda kc: kc[1]['start'])
     out = []
     for k, c in sel:
-        if out and c['start'] <= out[-1]['end'] - 0.5:
-            out[-1]['cues'].append(c)
-            out[-1]['end'] = max(out[-1]['end'], c['end'])
+        last = next((g for g in reversed(out) if g['kind'] == k), None)
+        if last and c['start'] <= last['end'] - 0.5:
+            last['cues'].append(c)
+            last['end'] = max(last['end'], c['end'])
         else:
             out.append({'kind': k, 'start': c['start'], 'end': c['end'],
                         'cues': [c]})
@@ -172,6 +178,23 @@ def build_cards(tracks, want, min_t):
                 hit['end'] = max(hit['end'], g['end'])
     cards.sort(key=lambda c: (c['start'], c['kind']))
     return cards
+
+
+def flag_overlap(meas, card, cards):
+    """Mark a measurement low when another kind of card shares its window.
+
+    The text mask covers the whole frame, so it cannot tell which of the two
+    texts appeared or left first.  Such a row always needs a person's check.
+    """
+    for other in cards:
+        if other['kind'] == card['kind']:
+            continue
+        if min(card['end'], other['end']) - max(card['start'], other['start']) >= 0.5:
+            meas['flags'] = meas['flags'] + ['overlapping_card']
+            if meas['confidence'] != 'none':
+                meas['confidence'] = 'low'
+            break
+    return meas
 
 
 # ---------------------------------------------------------------- video ---
@@ -404,25 +427,37 @@ def plain(s):
     return re.sub(r'\{[^}]*\}', '', s or '').replace('\\N', ' ').strip()
 
 
-def load_overrides(path):
-    p = Path(path)
-    if not path or not p.exists():
-        return []
-    try:
-        d = json.loads(p.read_text(encoding='utf-8'))
-    except Exception:
-        return []
-    return d if isinstance(d, list) else []
+def load_overrides(paths, base='.'):
+    """Entries of a manifest overrides column, in the forms the pipeline takes.
+
+    ``paths`` is a colon list; relative paths resolve against ``base`` (the
+    manifest folder).  A file is a list or {"overrides": [...]}.  A missing or
+    broken file stops the run: without it every old_start would be wrong.
+    """
+    out = []
+    for item in (paths or '').split(':'):
+        if not item.strip():
+            continue
+        p = Path(base) / item.strip()
+        try:
+            d = json.loads(p.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError) as exc:
+            sys.exit(f'cannot read overrides {p}: {exc}')
+        out.extend(d.get('overrides', []) if isinstance(d, dict) else d)
+    return out
 
 
 def old_start_for(cue, ovs):
-    """The pre-override cue start the apply step keys on."""
-    for e in ovs:
-        if not isinstance(e, dict):
-            continue
+    """The pre-override cue start the apply step keys on.
+
+    Like retime_subs.apply_overrides, an override's text may be any part of the
+    cue's text; an override that names the whole text is tried first.
+    """
+    ovs = [e for e in ovs if isinstance(e, dict)]
+    for e in sorted(ovs, key=lambda e: plain(e.get('text', '')) != cue['text']):
         if (e.get('style') or '') != cue['style']:
             continue
-        if plain(e.get('text', '')) != cue['text']:
+        if plain(e.get('text', '')) not in cue['text']:
             continue
         cur = e.get('start', e.get('old_start'))
         try:
@@ -546,7 +581,7 @@ def run_manifest(manifest, out=None, sheets=None, kinds=KINDS, win=3.0,
         label = track_label(row.get(ovkey, ''), fb)
         cues, res_y = load_ass(ass)
         tracks.append((label, cues, res_y))
-        ovs[label] = load_overrides(row.get(ovkey, ''))
+        ovs[label] = load_overrides(row.get(ovkey, ''), Path(manifest).resolve().parent)
     want = set(kinds)
     cards = build_cards(tracks, want, min_t)
     size = cs.probe_size(video)
@@ -557,6 +592,7 @@ def run_manifest(manifest, out=None, sheets=None, kinds=KINDS, win=3.0,
     for card in cards:
         search_lo = cursor if (card['kind'] == 'ed' and cursor is not None) else None
         meas = measure_card(video, size, dur, card, win, thr, search_lo=search_lo)
+        meas = flag_overlap(meas, card, cards)
         if card['kind'] == 'ed':
             if ed_suspect(meas, prev_ed_onset, card['start']):
                 meas['confidence'] = 'low'

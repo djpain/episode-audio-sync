@@ -676,7 +676,7 @@ run_episode() {
       logline "muxed file failed ffprobe"
       return 2
     fi
-    mv -- "$part" "$out"
+    mv -- "$part" "$out" || { logline "rename failed: $part -> $out"; return 2; }
     mark mux
     logline "done: $out"
   fi
@@ -685,10 +685,16 @@ run_episode() {
 }
 
 # ---- manifest loop --------------------------------------------------------
-declare -A WANT=()
+norm_ep() {  # drop all leading zeros: 001 -> 1, 000 -> 0
+  local e=$1
+  while [[ $e == 0?* ]]; do e=${e#0}; done
+  printf '%s' "${e:-0}"
+}
+
+declare -A WANT=() FOUND=()
 if [[ -n $ONLY ]]; then
   IFS=',' read -r -a want_arr <<< "$ONLY"
-  for e in "${want_arr[@]}"; do WANT[${e#0}]=1; done
+  for e in "${want_arr[@]}"; do WANT[$(norm_ep "$e")]=1; done
 fi
 
 # Parse TSV with Python so empty columns do not collapse (tab is a whitespace
@@ -713,8 +719,9 @@ for row in "${ROWS[@]}"; do
     subs2 subs2_title audio_order audio_titles cover_from font_dirs subs_title \
     subs_plan subs_overrides subs2_overrides subs_lift <<< "$row"
   [[ -z ${ep:-} || $ep == ep || $ep == \#* ]] && continue
-  ep=${ep#0}; ep=${ep#0}; [[ -z $ep ]] && ep=0
+  ep=$(norm_ep "$ep")
   if [[ -n $ONLY && -z ${WANT[$ep]:-} ]]; then continue; fi
+  FOUND[$ep]=1
   target=$(resolve "$target"); src1=$(resolve "${src1:-}"); src2=$(resolve "${src2:-}")
   out=$(resolve "${out:-}"); subs=$(resolve "${subs:-}"); subs2=$(resolve "${subs2:-}")
   subs_plan=$(resolve "${subs_plan:-}")
@@ -735,8 +742,14 @@ for row in "${ROWS[@]}"; do
   esac
 done
 
+missing=()
+for e in "${!WANT[@]}"; do [[ -n ${FOUND[$e]:-} ]] || missing+=("$e"); done
+if (( ${#missing[@]} )); then
+  echo "requested episodes not in the manifest: ${missing[*]}" >&2
+fi
+
 if [[ $DRY_RUN -eq 0 ]]; then
   echo "summary: ok=$ok needs_review=$review failed=$failed (episodes=$ran) work=$WORK"
   (( ${#failed_eps[@]} )) && echo "attention: ${failed_eps[*]}"
 fi
-[[ $failed -eq 0 && $review -eq 0 ]]
+[[ $failed -eq 0 && $review -eq 0 && ${#missing[@]} -eq 0 ]]

@@ -167,6 +167,45 @@ class MatchTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_NUMPY, 'needs numpy/scipy')
+class WindowEdgeTest(unittest.TestCase):
+    """A caption cut by the scan window has no measured start or end."""
+
+    def verdict(self, cue, on, off, t0, t1):
+        """Detect a caption visible on [on, off) in the window [t0, t1]."""
+        import numpy as np
+        times = [t0 + i / 10.0 for i in range(int(round((t1 - t0) * 10)))]
+        masks = np.zeros((len(times), 100, 100), bool)
+        for i, t in enumerate(times):
+            masks[i, 80:90, 20:80] = on <= t < off
+        events = so.mark_window_edges(so.find_events(masks, times, min_pix=200),
+                                      [(t0, t1)])
+        cues = [dict(start=cue[0], end=cue[1], style='mactitle', raw='x',
+                     text='x', match_text='x')]
+        matches, _ = so.match_cues(cues, events)
+        self.assertEqual(matches, {0: 0})
+        return so.cue_status(cues, events, matches)[0]
+
+    def test_caption_visible_when_window_opens_is_reviewed(self):
+        v = self.verdict((100.0, 103.0), 94.0, 102.0, 96.0, 107.0)
+        self.assertEqual(v['status'], 'review')
+        self.assertIn('window edge', v['reason'])
+
+    def test_caption_visible_when_window_closes_is_reviewed(self):
+        v = self.verdict((100.0, 103.0), 101.0, 120.0, 96.0, 107.0)
+        self.assertEqual(v['status'], 'review')
+        self.assertIn('window edge', v['reason'])
+
+    def test_caption_inside_window_is_accepted(self):
+        v = self.verdict((100.0, 103.0), 98.0, 102.0, 96.0, 107.0)
+        self.assertEqual(v['status'], 'accept')
+
+    def test_caption_at_video_start_is_accepted(self):
+        # the window opens at 0: there is nothing earlier to miss
+        v = self.verdict((1.0, 4.0), 0.0, 4.0, 0.0, 8.0)
+        self.assertEqual(v['status'], 'accept')
+
+
+@unittest.skipUnless(HAVE_NUMPY, 'needs numpy/scipy')
 class EventTest(unittest.TestCase):
     def _masks(self, T=100, H=100, W=100):
         import numpy as np

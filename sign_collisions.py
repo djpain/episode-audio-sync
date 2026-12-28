@@ -51,6 +51,7 @@ from sign_overrides import parse_ass_cues
 DIFF_THRESHOLD = 60       # summed per-channel absolute difference
 BRIGHT_LEVEL = 195        # every channel above this counts as near-white
 MIN_ROW_PIXELS = 20       # a row needs this many mask pixels to count
+MIN_EDGE_PIXELS = 3       # mask pixels in a side column that count as clipped
 LOWER_HALF = 0.5          # burned-in candidates only count in rows >= h * this
 SAMPLE_INSET = 0.3        # seconds from the cue edges for the 3 sample frames
 
@@ -88,7 +89,7 @@ def collision_stats(plain, sub):
     Returns dict(coll, sub_bands, bright_bands, clipped): collision pixel
     count, row bands of the subtitle mask, row bands of the burned-in
     candidates, and whether any subtitle band touches the frame edge
-    (clipped at row 0 or the last row).
+    (row 0, the last row, or the first or last column).
     """
     p = plain.astype(np.int16)
     s = sub.astype(np.int16)
@@ -100,6 +101,8 @@ def collision_stats(plain, sub):
     sub_bands = bands(np.where(diff.sum(axis=1) > MIN_ROW_PIXELS)[0])
     bright_bands = bands(np.where(bright.sum(axis=1) > MIN_ROW_PIXELS)[0])
     clipped = bool(sub_bands and (sub_bands[0][0] <= 0 or sub_bands[-1][1] >= h - 1))
+    # a thin stroke is enough at the sides: a line is only a few rows high there
+    clipped = clipped or bool(max(diff[:, 0].sum(), diff[:, -1].sum()) >= MIN_EDGE_PIXELS)
     return dict(coll=coll, sub_bands=sub_bands, bright_bands=bright_bands,
                 clipped=clipped)
 
@@ -367,8 +370,11 @@ def do_try_y(a, text, cues, renderer):
     ys = [float(v) for v in a.try_y.split(',') if v.strip()]
     if a.x is None:
         # keep the cue's own x (Japanese-text alignment rule 2026-12-27)
-        m = re.search(r'\\pos\(\s*([-\d.]+)\s*,', cue['text'])
-        a.x = float(m.group(1)) if m else playres_x(text) / 2.0
+        m = re.search(r'\\pos\(\s*([-\d.]+)\s*,', cue['raw'])
+        px = playres_x(text)
+        if not m and px is None:
+            sys.exit('ASS has no PlayResX; pass --x')
+        a.x = float(m.group(1)) if m else px / 2.0
     print(f"cue {cue['start']:.2f}-{cue['end']:.2f} {cue['text'][:60]}")
     times = sample_times(cue)
     results = []
@@ -488,7 +494,7 @@ def main():
     ap.add_argument('--at', type=float, help='time inside the wanted cue')
     ap.add_argument('--try-y', help='comma separated y values to test')
     ap.add_argument('--x', type=float, default=None,
-                    help='x for --try-y (default PlayResX / 2)')
+                    help="x for --try-y (default: the cue's own \\pos x, else PlayResX / 2)")
     ap.add_argument('--try-out', help='write ASS with the first --try-y y applied')
     ap.add_argument('--dialogue-overlap', action='store_true',
                     help='scan for dialogue covered by another subtitle cue '
@@ -504,11 +510,6 @@ def main():
     cues = None if a.dialogue_overlap else parse_ass_cues(text, a.style)
     if cues is not None and not cues:
         sys.exit(f'no cues with style {a.style!r} in {a.ass}')
-    if a.try_y and a.x is None:
-        px = playres_x(text)
-        if px is None:
-            sys.exit('ASS has no PlayResX; pass --x')
-        a.x = px / 2.0
     renderer = Renderer(a.video, a.fonts)
     if a.crops:
         Path(a.crops).mkdir(parents=True, exist_ok=True)

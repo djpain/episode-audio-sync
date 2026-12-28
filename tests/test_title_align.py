@@ -45,5 +45,50 @@ class BlockPickScaleTest(unittest.TestCase):
         self.assertEqual(blk_wrong[3], 560)
 
 
+@unittest.skipUnless(HAVE_NUMPY, 'needs numpy')
+class TitlePositionTest(unittest.TestCase):
+    """The rule moves x only: y must stay where the cue renders now."""
+
+    def overrides(self, text_field, alignment=2, marginv=0):
+        import contextlib
+        import io
+        import json
+        import sys
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        im = np.zeros((1080, 1440), np.uint8)
+        im[330:400, 900:1300] = 255                 # Japanese title, off centre
+        with tempfile.TemporaryDirectory() as td:
+            ass, out = Path(td) / 'a.ass', Path(td) / 'o.json'
+            ass.write_text(
+                '[Script Info]\nPlayResX: 1440\nPlayResY: 1080\n\n[V4+ Styles]\n'
+                'Format: Name, Alignment, MarginV\nStyle: SeriesTitle,%d,60\n\n[Events]\n'
+                'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, '
+                'Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,SeriesTitle,,0,0,%d,,%s\n'
+                % (alignment, marginv, text_field))
+            argv = ['ta', 'v.mkv', str(ass), '--out', str(out)]
+            with mock.patch.object(ta, 'frame', lambda v, t: im), \
+                    mock.patch.object(sys, 'argv', argv), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                ta.main()
+            return [o['pos'] for o in json.loads(out.read_text())]
+
+    def test_cue_without_pos_keeps_its_style_anchor(self):
+        self.assertEqual(self.overrides('Title'), [[1099.5, 1020.0]])
+
+    def test_cue_margin_beats_the_style_margin(self):
+        self.assertEqual(self.overrides('Title', marginv=100), [[1099.5, 980.0]])
+
+    def test_cue_with_pos_keeps_its_y(self):
+        self.assertEqual(self.overrides('{\\pos(720,390)}Title'), [[1099.5, 390.0]])
+
+    def test_unknown_anchor_is_skipped(self):
+        self.assertEqual(self.overrides('Title', alignment=8), [])
+        self.assertEqual(self.overrides('{\\an8}Title'), [])
+        self.assertEqual(self.overrides('{\\a6}Title'), [])
+        self.assertEqual(self.overrides('{\\move(720,300,720,900)}Title'), [])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -525,3 +525,21 @@ and are untouched.
   numbers within a frame or two. ED cross-dissolve rows mostly flag low
   (span_mismatch/window_edge); a few ep5 cards report no_mask. The five agent
   scanners are superseded by this tool (still in local/, gitignored).
+
+## 2026-12-28 - code review fixes
+
+- `centre_cue_x` moved every centre-anchored style, not only `def2` and
+  `mactitle`. Karaoke and credits now keep their source x (user decision). The
+  ep1-10 work ASS files were built before this fix and need a rebuild.
+- The ep4/ep5 title overrides (5 entries, 4 files) carry the old
+  `\pos(720,...)` in their `text`, so they match 0 cues after the fix. Remove the
+  leading tags from `text` before rebuilding those episodes.
+- Checks that passed bad results now fail: short synced audio, side clipping,
+  signs cut by the scan window, a failed final rename, `--only` with no match,
+  and overrides that end before they start.
+- `card_timing.py`: cards of different kinds stay apart; when they share the
+  screen both rows are `low` with `overlapping_card`. The ep6 title and "to be
+  continued" cues still carry one merged timing and need a manual check.
+- `fit_subs.py`: the Whisper pre-pass now guides the fit (offsets up to 120 s).
+  On ep1-5 it is within 0.2-0.33 s (median) of the accepted plans.
+- Full suite: 223 tests.

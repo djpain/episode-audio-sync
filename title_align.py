@@ -32,7 +32,12 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from sign_overrides import style_anchor_y
+
 POS_XY = re.compile(r'\\pos\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)')
+
+
+ANCHOR_TAG = re.compile(r'\\(?:move\s*\(|an\d|a\d)')
 
 
 def parse_cues(text):
@@ -62,6 +67,7 @@ def parse_cues(text):
                 name=d.get('name', '').strip(),
                 start=parse_clock(d.get('start', '0:00:00.00')),
                 end=parse_clock(d.get('end', '0:00:00.00')),
+                marginv=d.get('marginv', '').strip(),
                 raw=raw,
                 text=re.sub(r'\{[^}]*\}', '', raw).replace('\\N', ' ').strip(),
             ))
@@ -71,6 +77,25 @@ def parse_cues(text):
 def parse_clock(s):
     h, m, sec = s.strip().split(':')
     return int(h) * 3600 + int(m) * 60 + float(sec)
+
+
+def cue_anchor_y(cue, style_y, res_y):
+    """The y the cue renders at now, or None when it cannot be known.
+
+    Its own \\pos y; else, for bottom-centre cues, PlayResY minus the cue's
+    or the style's MarginV.  Cues with \\move or an inline alignment and no
+    \\pos have no single known anchor.
+    """
+    mp = POS_XY.search(cue['raw'])
+    if mp:
+        return float(mp.group(2))
+    if ANCHOR_TAG.search(cue['raw']) or cue['style'].lower() not in style_y:
+        return None
+    try:
+        margin = float(cue.get('marginv') or 0)
+    except ValueError:
+        margin = 0.0
+    return res_y - margin if margin else style_y[cue['style'].lower()]
 
 
 def frame(video, t):
@@ -162,13 +187,17 @@ def main():
     if not sel:
         sys.exit('no title-card cues matched')
     ov = []
+    style_y = style_anchor_y(text)
     for c in sel:
         t = round((c['start'] + c['end']) / 2, 3)
+        y = cue_anchor_y(c, style_y, res_y)
+        if y is None:
+            print('%.2f %-18s %-36s SKIPPED: no \\pos and not bottom-centre, set '
+                  'pos by hand' % (t, c['style'][:18], c['text'][:36]))
+            continue
         im = frame(a.video, t)
         blocks = text_blocks(im, a.thr)
-        mp = POS_XY.search(c['raw'])
         h = im.shape[0]
-        y = float(mp.group(2)) if mp else (blocks[0][3] * res_y / h if blocks else res_y)
         y_px = y * h / res_y
         if blocks:
             # the Japanese block nearest the cue's own anchor line

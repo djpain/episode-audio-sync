@@ -33,6 +33,7 @@ MIN_DUR = 0.6             # a caption pixel must live this long (seconds)
 MIN_PIX = 300             # cluster must be at least this big (low-res pixels)
 MAX_BB_HEIGHT = 0.32      # caption block height limit, fraction of frame height
 MAX_SHIFT = 4.0           # cue->event start shift limit (seconds)
+EDGE_TOL = 0.35           # event this close to a window edge = cut by the window
 
 
 # ---------------------------------------------------------------- pure Python
@@ -82,6 +83,24 @@ def cue_windows(cues, before=4.0, after=4.0):
     """Merged detection windows around the cues."""
     return merge_intervals([(max(0.0, c['start'] - before), c['end'] + after)
                             for c in cues])
+
+
+def mark_window_edges(events, windows, tol=EDGE_TOL):
+    """Flag events that touch the edge of the window they were detected in.
+
+    Such a caption was already visible when the scan started, or still visible
+    when it stopped, so that time is the scan limit and not a measurement.
+    ``tol`` covers the ~0.25 s that find_events trims at a window edge.  A
+    window that opens at 0 has nothing before it, so its start is real.
+    Caches written before this flag existed are marked from their windows.
+    """
+    for e in events:
+        for t0, t1 in windows:
+            if e['start'] < t0 - 0.05 or e['end'] > t1 + 0.05:
+                continue
+            if (t0 > 0 and e['start'] <= t0 + tol) or e['end'] >= t1 - tol:
+                e['window_edge'] = True
+    return events
 
 
 def match_cues(cues, events, max_shift=MAX_SHIFT, skip_cue=2.5, skip_event=3.0,
@@ -165,6 +184,8 @@ def cue_status(cues, events, matches, max_shift=MAX_SHIFT):
             reasons.append('shift out of range')
         if e.get('fade'):
             reasons.append('fade')
+        if e.get('window_edge'):
+            reasons.append('window edge')
         if e.get('confidence', 1.0) < 0.5:
             reasons.append('weak')
         if reasons:
@@ -437,7 +458,7 @@ def detect_all(video, windows, cache_path=None, verbose=True):
     for k, (t0, t1) in enumerate(windows):
         frames, times = _decode(video, t0, t1)
         masks = mask_frames(frames)
-        evs = find_events(masks, times)
+        evs = mark_window_edges(find_events(masks, times), [(t0, t1)])
         if verbose:
             print(f'window {t0:.1f}-{t1:.1f}: {len(evs)} events', flush=True)
         events.extend(evs)
@@ -476,6 +497,7 @@ def main():
         data = json.load(open(a.cache))
         cached = data.get('events', [])
         cw = data.get('windows', [])
+        mark_window_edges(cached, cw)
         missing = [w for w in windows
                    if not any(w[0] >= x[0] - 0.05 and w[1] <= x[1] + 0.05 for x in cw)]
         if missing:

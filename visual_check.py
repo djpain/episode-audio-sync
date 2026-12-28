@@ -136,8 +136,12 @@ def clip(out, si, center, outdir, tmp, env, pre=6.0, post=10.0):
     d = outdir / 'clips'
     d.mkdir(exist_ok=True)
     p = d / f'clip_s{si}_{int(center)}.mkv'
-    run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{t0:.3f}', '-t', f'{pre+post:.1f}', '-i', str(out),
-         '-vf', f'subtitles={out}:si={si},scale=480:-2', '-c:v', 'libx264', '-preset', 'veryfast',
+    # -copyts keeps episode times so the filter draws the right cues; the clip is
+    # shifted back to 0 afterwards, by the same amount for picture and sound
+    run(['ffmpeg', '-v', 'error', '-y', '-copyts', '-ss', f'{t0:.3f}', '-t', f'{pre+post:.1f}',
+         '-i', str(out),
+         '-vf', f'subtitles={out}:si={si},scale=480:-2,setpts=PTS-{t0:.3f}/TB',
+         '-af', f'asetpts=PTS-{t0:.3f}/TB', '-sn', '-c:v', 'libx264', '-preset', 'veryfast',
          '-crf', '27', '-c:a', 'aac', '-b:a', '128k', str(p)], env=env)
     return p
 

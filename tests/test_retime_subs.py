@@ -522,6 +522,55 @@ class ReadingTimeTest(unittest.TestCase):
         self.assertEqual(flags[0]['flags'], ['short', 'fast'])
 
 
+class CutAndMoveTest(unittest.TestCase):
+    def test_cue_is_clipped_at_the_real_cut_not_an_earlier_jitter_gap(self):
+        m = rs.Mapper({'segments': [
+            {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
+             'source_start': 0.0, 'speed': 1.0},
+            {'kind': 'audio', 'target_start': 10.0, 'target_end': 12.0,
+             'source_start': 10.05, 'speed': 1.0},      # 50 ms jitter
+            {'kind': 'audio', 'target_start': 12.0, 'target_end': 30.0,
+             'source_start': 20.0, 'speed': 1.0}]})     # real cut
+        (ts, te, status), _ = m.map_interval(9.0, 21.0)
+        self.assertAlmostEqual(ts, 9.0)
+        self.assertAlmostEqual(te, 12.0)
+        self.assertEqual(status, 'clipped: crosses source cut')
+
+    def bottom(self, tag):
+        text = ('[Script Info]\nPlayResY: 1080\n\n[Events]\nFormat: Layer, Start, End, '
+                'Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+                'Dialogue: 0,0:00:01.00,0:00:02.00,x,,0,0,0,,{%s}T\n' % tag)
+        _, _, cues, is_bottom, _ = rs._ass_layout(text)
+        return is_bottom(cues[0])
+
+    def test_move_times_are_not_y_values(self):
+        self.assertFalse(self.bottom('\\move(300,100,300,120,0,2000)'))
+
+    def test_move_that_ends_low_is_bottom(self):
+        self.assertTrue(self.bottom('\\move(300,100,300,900,0,200)'))
+
+
+class OverrideTimesTest(unittest.TestCase):
+    ASS = ('[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, '
+           'MarginV, Effect, Text\n'
+           'Dialogue: 0,0:00:10.00,0:00:11.00,def2,,0,0,0,,Hello\n')
+
+    def apply(self, **kw):
+        return rs.apply_overrides(
+            self.ASS, [dict(style='def2', text='Hello', old_start=10.0, **kw)])
+
+    def test_start_after_existing_end_raises(self):
+        with self.assertRaisesRegex(ValueError, 'end is not after start'):
+            self.apply(start=11.2)
+
+    def test_end_equal_to_start_raises(self):
+        with self.assertRaisesRegex(ValueError, 'end is not after start'):
+            self.apply(end=10.0)
+
+    def test_start_only_before_end_still_applies(self):
+        self.assertIn('0:00:10.50,0:00:11.00', self.apply(start=10.5))
+
+
 class CentreCueXTest(unittest.TestCase):
     ASS = (
         '[Script Info]\r\n'
@@ -561,6 +610,17 @@ class CentreCueXTest(unittest.TestCase):
         self.assertIn('{\\pos(720,978.75)}Sign card', out)             # sign card centred too
         self.assertIn('{\\pos(720,978.75)}Centred card', out)
         self.assertIn('Centred by style', out)
+
+    def test_karaoke_and_credit_styles_keep_their_x(self):
+        text = (
+            '[Script Info]\nPlayResX: 1440\nPlayResY: 1080\n\n[V4+ Styles]\n'
+            'Format: Name, Alignment\nStyle: Kanji Karaoke op,8\nStyle: smallfont,2\n'
+            '\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, '
+            'MarginV, Effect, Text\n'
+            'Dialogue: 0,0:00:01.00,0:00:02.00,Kanji Karaoke op,,0,0,0,,{\\pos(414,100)}Song\n'
+            'Dialogue: 0,0:00:03.00,0:00:04.00,smallfont,,0,0,0,,{\\pos(614.25,900)}Credit\n'
+            'Dialogue: 0,0:00:05.00,0:00:06.00,smallfont,,0,0,0,,{\\move(300,900,300,800)}Roll\n')
+        self.assertEqual(rs.centre_cue_x(text), text)
 
     def test_convert_recentres_dialogue(self):
         text = self.ASS.replace('PlayResX: 1440', 'PlayResX: 1920').replace(

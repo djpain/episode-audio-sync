@@ -87,6 +87,57 @@ class FitTest(unittest.TestCase):
         self.assertAlmostEqual(med, 0.25, places=3)
         self.assertAlmostEqual(shift, -0.06, places=3)
 
+    def _speech(self, offset, speed=1.0):
+        """Irregular cues, plus their onsets and unrelated speech in between."""
+        import random
+        rng = random.Random(3)
+        cues, onsets, t = [], [], 20.0
+        for _ in range(200):
+            t += rng.uniform(2.5, 9.0)
+            cues.append(dict(start=t, end=t + 2, style='def2', text='x'))
+            onsets.append(offset + speed * t + rng.uniform(-0.1, 0.1))
+            if rng.random() < 0.4:
+                onsets.append(offset + speed * t + rng.uniform(1.2, 2.4))
+        return cues, sorted(onsets)
+
+    def test_whisper_prepass_guides_a_large_offset(self):
+        for offset, speed in ((3.0, 1.0), (-6.0, 1.0), (4.0, 1.001),
+                              (-92.0, 0.9995)):      # opening cut from the target
+            with self.subTest(offset=offset, speed=speed):
+                cues, onsets = self._speech(offset, speed)
+                coarse = fs.coarse_fit(cues, onsets)
+                rows = fs.match_cues(cues, onsets, 1.5, coarse)
+                # rows keep source times: the fit is source -> target
+                self.assertEqual(rows[0]['start'], cues[0]['start'])
+                A, K = fs.robust_linear(rows)
+                self.assertAlmostEqual(A + K * 700.0, offset + speed * 700.0, delta=0.1)
+                self.assertAlmostEqual(K, speed, delta=0.0003)
+
+    def test_whisper_prepass_leaves_an_aligned_source_alone(self):
+        cues, onsets = self._speech(0.2)
+        A, K = fs.coarse_fit(cues, onsets)
+        self.assertAlmostEqual(A + K * 700.0, 700.2, delta=0.1)
+
+    def test_prepass_is_unavailable_for_unrelated_speech(self):
+        cues, _ = self._speech(0.0)
+        self.assertIsNone(fs.coarse_fit(cues, [5.0, 900.0, 2000.0]))
+
+    def test_prepass_refuses_a_chance_match(self):
+        # dense unrelated speech always matches some cues at some shift
+        import random
+        rng = random.Random(5)
+        cues, _ = self._speech(0.0)
+        onsets = sorted(rng.uniform(0, 1300) for _ in range(250))
+        self.assertIsNone(fs.coarse_fit(cues, onsets))
+
+    def test_plan_drops_source_from_before_the_target(self):
+        plan = fs.trim_to_target(fs.build_plan(-92.0, 1.0, 1000.0, [
+            dict(lo=0.0, hi=50.0, d=0.5, label='x')]))
+        self.assertEqual(plan['segments'][0]['target_start'], 0.0)
+        m = rs.Mapper(plan)
+        self.assertIsNone(m.map_interval(10.0, 12.0)[0])        # removed opening
+        self.assertAlmostEqual(m.map_interval(192.0, 194.0)[0][0], 100.0, places=3)
+
     def test_parse_ranges(self):
         self.assertEqual(fs.parse_ranges(['1-2.5', '10-20']),
                          [(1.0, 2.5), (10.0, 20.0)])

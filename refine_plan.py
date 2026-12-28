@@ -29,6 +29,7 @@ HOP = 32                      # 2 ms at 16 kHz -> envelope rate 500 Hz
 ENV_RATE = SR / HOP
 SPLIT_STEP = 0.03             # split when residual lag jumps by > 30 ms
 MAX_SPLITS = 6
+MIN_LEAD_GAP = 0.005         # below this, clamp instead of adding a sliver segment
 
 
 def load(path):
@@ -233,10 +234,6 @@ def refine_segment(seg, pts, notes, depth=0):
                                       right_pts, notes, depth + 1)
                 return out
     q = apply_fit(seg, k, m)
-    if q['source_start'] < 0:
-        notes.append(f"WARNING seg {q['target_start']:.2f}: clamped source_start "
-                     f"{q['source_start']:.4f} -> 0")
-        q['source_start'] = 0.0
     if not 0.5 <= q['speed'] <= 2.0:
         notes.append(f"WARNING seg {q['target_start']:.2f}: speed {q['speed']:.6f} "
                      f"outside [0.5, 2], keeping {seg['speed']}")
@@ -245,7 +242,45 @@ def refine_segment(seg, pts, notes, depth=0):
     notes.append(f"seg {q['target_start']:.3f}-{q['target_end']:.3f}: k={k:+.6f} "
                  f"offset_at_start={k * q['target_start'] + m:+.4f}s "
                  f"speed={q['speed']:.6f} anchors={used}/{len(pts)}")
-    return [q]
+    return start_late(q, notes)
+
+
+def start_late(seg, notes):
+    """Handle a segment that would need source audio from before 0.
+
+    The source starts later than the segment does.  Moving only source_start
+    to 0 would undo the measured correction for the whole segment, so the
+    segment starts later instead and target audio covers the short gap.
+    """
+    if seg['source_start'] >= 0:
+        return [seg]
+    a, b = float(seg['target_start']), float(seg['target_end'])
+    late = -seg['source_start'] / seg['speed']
+    q = dict(seg, source_start=0.0)
+    if late < MIN_LEAD_GAP:
+        notes.append(f"seg {a:.2f}: clamped source_start "
+                     f"{seg['source_start']:.4f} -> 0")
+        return [q]
+    q['target_start'] = min(a + late, b)
+    notes.append(f"seg {a:.2f}: source starts {late:.3f}s late; target audio "
+                 f"covers {a:.3f}-{q['target_start']:.3f}")
+    gap = dict(kind='reference', target_start=a, target_end=q['target_start'],
+               reason='source starts late')
+    return [gap, q] if q['target_start'] < b else [gap]
+
+
+def join_references(segments):
+    """Merge touching reference segments (never picture-verified inserts)."""
+    out = []
+    for seg in segments:
+        prev = out[-1] if out else None
+        if (prev and prev['kind'] == seg['kind'] == 'reference'
+                and not prev.get('verified_insert') and not seg.get('verified_insert')
+                and prev['target_end'] == seg['target_start']):
+            out[-1] = dict(prev, target_end=seg['target_end'])
+        else:
+            out.append(seg)
+    return out
 
 
 def derive_source_cuts(segments):
@@ -303,6 +338,7 @@ def main():
                 continue
             pts = sample_points(seg, x, ref, mode, dur_limit)
             new_segments.extend(refine_segment(seg, pts, notes))
+        new_segments = join_references(new_segments)
         plan['segments'] = new_segments
         plan['source_cuts'] = derive_source_cuts(new_segments)
         plan['method'] = plan.get('method', '') + ', refined'

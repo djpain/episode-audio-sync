@@ -61,5 +61,46 @@ class RefineTest(unittest.TestCase):
         self.assertAlmostEqual(left['target_end'], split, places=6)
 
 
+@unittest.skipIf(rp is None, f'numpy/scipy not available: {SKIP}')
+class SourceStartsLateTest(unittest.TestCase):
+    """A correction that needs audio from before the source file begins."""
+    SEG = {'kind': 'audio', 'target_start': 0.0, 'target_end': 100.0,
+           'source_start': 0.0, 'speed': 1.0}
+
+    def refine(self, lag, seg=None):
+        pts = [(t, lag) for t in range(2, 99)]
+        return rp.refine_segment(dict(seg or self.SEG), pts, [])
+
+    def test_correction_is_kept_and_the_gap_uses_target_audio(self):
+        gap, audio = self.refine(-0.040)
+        self.assertEqual(gap['kind'], 'reference')
+        self.assertAlmostEqual(gap['target_start'], 0.0)
+        self.assertAlmostEqual(gap['target_end'], 0.040, places=6)
+        self.assertEqual(audio['source_start'], 0.0)
+        self.assertEqual(audio['target_start'], gap['target_end'])
+        self.assertEqual(audio['target_end'], 100.0)
+
+    def test_tiny_shift_adds_no_sliver(self):
+        out = self.refine(-0.003)
+        self.assertEqual([s['kind'] for s in out], ['audio'])
+        self.assertEqual((out[0]['target_start'], out[0]['source_start']), (0.0, 0.0))
+
+    def test_gap_joins_the_reference_before_it(self):
+        lead = {'kind': 'reference', 'target_start': 0.0, 'target_end': 5.0,
+                'reason': 'source starts late'}
+        seg = dict(self.SEG, target_start=5.0)
+        segs = rp.join_references([lead] + self.refine(-0.040, seg))
+        self.assertEqual([s['kind'] for s in segs], ['reference', 'audio'])
+        self.assertAlmostEqual(segs[0]['target_end'], 5.040, places=6)
+        self.assertEqual(segs[1]['target_start'], segs[0]['target_end'])
+        self.assertEqual(lead['target_end'], 5.0)      # input not modified
+
+    def test_verified_insert_is_not_joined(self):
+        lead = {'kind': 'reference', 'target_start': 0.0, 'target_end': 5.0,
+                'verified_insert': True}
+        gap = {'kind': 'reference', 'target_start': 5.0, 'target_end': 5.04}
+        self.assertEqual(rp.join_references([lead, gap]), [lead, gap])
+
+
 if __name__ == '__main__':
     unittest.main()

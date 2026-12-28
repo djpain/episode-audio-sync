@@ -226,5 +226,61 @@ class SubsStageTest(unittest.TestCase):
                       text)
 
 
+@unittest.skipIf(need_tools(), need_tools())
+class RunnerStatusTest(unittest.TestCase):
+    """The exit status must match what really happened."""
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.d = Path(td.name)
+        self.ep = self.d / 'work' / 'ep001'
+        self.ep.mkdir(parents=True)
+        for stage in ('probe', 'extract', 'sync', 'refine', 'verify', 'subs', 'chapters'):
+            (self.ep / f'.{stage}.done').touch()
+        (self.ep / 'streams.tsv').write_text('')
+        self.target = self.d / 'target.mkv'
+        subprocess.run(
+            ['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=64x64:duration=1',
+             '-f', 'lavfi', '-i', 'sine=duration=1', '-c:v', 'mpeg4', '-c:a', 'flac',
+             str(self.target)], check=True)
+        self.out = self.d / 'out.mkv'
+        self.manifest = self.d / 'm.tsv'
+        self.manifest.write_text(f'001\t{self.target}\t\t\t{self.out}\n')
+        self.env = dict(os.environ, AUTOSYNC_PY=sys.executable,
+                        AUTOSYNC_BIN=shutil.which('true'))
+
+    def run_script(self, *args):
+        return subprocess.run(
+            ['bash', str(SCRIPT), '--manifest', str(self.manifest),
+             '--work', str(self.d / 'work'), *args],
+            env=self.env, capture_output=True, text=True)
+
+    def test_failed_final_rename_fails_the_episode(self):
+        stub = self.d / 'bin'
+        stub.mkdir()
+        (stub / 'mv').write_text('#!/bin/sh\nexit 1\n')
+        (stub / 'mv').chmod(0o755)
+        self.env['PATH'] = f"{stub}:{self.env['PATH']}"
+        cp = self.run_script()
+        self.assertTrue((self.d / 'out.part.mkv').exists(), cp.stdout + cp.stderr)
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertNotIn('ep001: OK', cp.stdout)
+        self.assertFalse((self.ep / '.mux.done').exists())
+        self.assertIn('rename failed', (self.ep / 'run.log').read_text())
+
+    def test_only_accepts_any_zero_padding(self):
+        for value in ('1', '01', '001'):
+            with self.subTest(only=value):
+                cp = self.run_script('--only', value, '--stop-after', 'chapters')
+                self.assertIn('episodes=1', cp.stdout, cp.stderr)
+                self.assertEqual(cp.returncode, 0)
+
+    def test_only_with_unknown_episode_fails(self):
+        cp = self.run_script('--only', '1,99', '--stop-after', 'chapters')
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn('not in the manifest: 99', cp.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

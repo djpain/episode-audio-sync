@@ -123,9 +123,9 @@ the Japanese text", covering "title cards and sign captions").
 
 ## Fitting inside the frame
 
-Every subtitle must render fully inside the picture. No band can touch row 0
-or the last row. `sign_collisions.py` reports `clipped=yes` when any sample
-touches the top or bottom edge. This report is separate from `coll`. Do not
+Every subtitle must render fully inside the picture. No band can touch row 0,
+the last row, or the first or last column. `sign_collisions.py` reports
+`clipped=yes` when any sample touches one of the four edges. This report is separate from `coll`. Do not
 confuse it with burned-in-text hits. A clipped sign is a hard failure, not a
 nitpick.
 
@@ -301,7 +301,8 @@ past EOF and the sheet build crashes).
 Confidence: `high` clean edges, no flags — a next-episode card that runs to the
 end of the file carries `eof_bounded` and keeps its confidence (bounded by EOF,
 not a window edge); `medium` fade (`t50 - onset > 0.15 s`); `low` `window_edge`
-or `span_mismatch` (cue window much shorter/longer than the measured card);
+or `span_mismatch` (cue window much shorter/longer than the measured card)
+or `overlapping_card` (another kind of card is on screen at the same time);
 `none` `low_contrast` / `no_ref` / `no_mask`. ED credit cards cross-dissolve
 without a dark gap, so the mask walk can run into the next card: those rows
 carry `span_mismatch`/`window_edge` — read the contact sheet, do not treat them
@@ -397,7 +398,8 @@ looks correct across the whole cue interval, including clipping.
 2. **Use vision to examine every hit.** Only hidden caption text is a real
    collision.
 3. Use `--try-y y1,y2,...` to find a y with collision 0. `--cue`/`--at` must
-   select exactly one cue. `--x` defaults to PlayResX / 2. Prefer a position
+   select exactly one cue. `--x` defaults to the cue's own `\pos` x, or
+   PlayResX / 2 without one. Prefer a position
    below the burned caption (gap of a few px). If there is no room below,
    place the cue above the top row of the caption. Keep a small margin from the
    frame edge.

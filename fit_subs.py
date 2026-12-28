@@ -13,8 +13,9 @@ Run with the project environment and the whisper extra:
 
 The audio is on the target timeline, so every onset is a target time. With
 --whisper-cache, the Whisper transcript (cached from verify_subs.py) gives a
-coarse speech alignment first: cue starts are matched to Whisper utterance
-starts to restrict the following VAD matching to the right region. Silero VAD
+coarse speech alignment first (offsets up to 120 s): cue starts are matched to
+Whisper utterance starts, and each cue then looks for its VAD onset around the
+place that alignment predicts. Silero VAD
 onsets remain the precision source. After fitting, the whole plan is shifted
 so the median (cue start - Whisper onset) equals --baseline-ms (190 ms, the
 accepted ep1/ep2 baseline). Whisper timestamps are not reliable for songs:
@@ -130,16 +131,23 @@ def vad_onsets(audio, threshold=0.5):
     return sorted(float(s['start']) / 16000.0 for s in segs)
 
 
-def match_cues(cues, onsets, max_match=1.5):
-    """Pair each cue start with its nearest onset; drop pairs over max_match."""
+def match_cues(cues, onsets, max_match=1.5, coarse=None):
+    """Pair each cue start with its nearest onset; drop pairs over max_match.
+
+    ``coarse`` (A, K) predicts where a cue lands in the target and is used only
+    to look up its onset.  Rows keep the source start, so a fit on them is
+    still source -> target.
+    """
+    A, K = coarse or (0.0, 1.0)
     rows = []
     for c in cues:
-        k = bisect.bisect_left(onsets, c['start'])
+        at = A + K * c['start']
+        k = bisect.bisect_left(onsets, at)
         cands = [j for j in (k - 1, k) if 0 <= j < len(onsets)]
         if not cands:
             continue
-        j = min(cands, key=lambda j: abs(onsets[j] - c['start']))
-        if abs(onsets[j] - c['start']) <= max_match:
+        j = min(cands, key=lambda j: abs(onsets[j] - at))
+        if abs(onsets[j] - at) <= max_match:
             rows.append(dict(start=c['start'], end=c['end'], style=c['style'],
                              text=c['text'], onset=onsets[j]))
     return rows
@@ -161,10 +169,31 @@ def whisper_onsets(segments, gap=0.3, max_no_speech=0.6, exclude=()):
     return verify_subs.utterance_onsets(kept, gap=gap)
 
 
+def coarse_offset(cues, onsets, max_offset=120.0, step=0.1, tol=0.5, margin=0.15):
+    """Constant shift that puts the most cue starts within tol of an onset.
+
+    The nearest onset is the wrong one when the source is off by more than the
+    usual gap between lines, so try every shift.  The range covers a target
+    without the ~90 s opening.  Speech is dense enough that any shift matches
+    some cues: return None unless the best one beats the typical (median) shift
+    by ``margin`` of all cues.
+    """
+    n = int(round(max_offset / step))
+    shifts = sorted((i * step for i in range(-n, n + 1)), key=abs)
+    score = {d: len(match_cues(cues, onsets, tol, (d, 1.0))) for d in shifts}
+    best = max(shifts, key=score.get)
+    if score[best] - statistics.median(score.values()) < margin * len(cues):
+        return None
+    return best
+
+
 def coarse_fit(cues, onsets, max_match=1.5):
     """Robust linear fit of cue starts to Whisper onsets, or None."""
     try:
-        rowsw = match_cues(cues, onsets, max_match)
+        shift = coarse_offset(cues, onsets)
+        if shift is None:
+            return None
+        rowsw = match_cues(cues, onsets, max_match, (shift, 1.0))
         if len(rowsw) < 10:
             return None
         return robust_linear(rowsw)
@@ -310,6 +339,23 @@ def build_plan(A, K, source_end, blocks):
     return dict(note='proposed by fit_subs.py', segments=segs)
 
 
+def trim_to_target(plan):
+    """Drop the part of a plan that lands before target time 0.
+
+    A source with an opening the target lacks maps it to negative times; without
+    this its cues would all be written at 0:00 instead of being dropped.
+    """
+    segs = []
+    for seg in plan['segments']:
+        if seg['target_end'] <= 0:
+            continue
+        if seg['target_start'] < 0:
+            seg = dict(seg, target_start=0.0, source_start=round(
+                seg['source_start'] - seg['target_start'] * seg['speed'], 4))
+        segs.append(seg)
+    return dict(plan, segments=segs)
+
+
 def offset_at(blocks, s):
     """Extra offset (seconds) the proposed blocks apply to a cue at s."""
     for b in blocks:
@@ -359,7 +405,7 @@ def main():
     cues = parse_cues(a.subs, styles)
     onsets = vad_onsets(a.audio, a.vad_threshold)
 
-    wonsets = None
+    wonsets = wfit = None
     if a.whisper_cache:
         import verify_subs
         cache, _digest = verify_subs.load_or_transcribe(
@@ -375,7 +421,7 @@ def main():
         else:
             print(f'whisper pre-pass: {len(wonsets)} onsets, coarse fit unavailable')
 
-    rows = match_cues(cues, onsets, a.max_match)
+    rows = match_cues(cues, onsets, a.max_match, wfit)
     if len(rows) < 10:
         raise SystemExit('too few matched cues to fit')
     A, K = robust_linear(rows)
@@ -404,6 +450,7 @@ def main():
         else:
             print(f'baseline shift skipped (only {wn} whisper-matched cues)')
 
+    plan = trim_to_target(plan)
     for r in rows:
         planned = A + K * r['start'] + offset_at(blocks, r['start'])
         r['after'] = r['onset'] - planned

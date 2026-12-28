@@ -190,6 +190,33 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(ct.kind_of(self.cue(style='smallfont', raw='{\\pos(720,112)}End Theme',
                                              text='End Theme'), 1080), 'ed')
 
+    def _tail(self):
+        """ep6: a title card and a "to be continued" line on screen together."""
+        return [self.cue(style='mactitle', raw='{\\pos(700,100)}Second Sample Title',
+                         text='Second Sample Title', start=1330.07, end=1334.33),
+                self.cue(text='To be continued next time...', start=1330.21, end=1334.97)]
+
+    def test_overlapping_cards_of_different_kinds_stay_apart(self):
+        cards = ct.build_cards([('sub1', self._tail(), 1080)], set(ct.KINDS), 1180)
+        self.assertEqual([(c['kind'], c['start'], c['end']) for c in cards],
+                         [('title', 1330.07, 1334.33), ('ed', 1330.21, 1334.97)])
+
+    def test_lines_of_one_card_still_group_around_another_kind(self):
+        cues = self._tail() + [self.cue(text='Second line', start=1330.3, end=1334.97)]
+        cards = ct.build_cards([('sub1', cues, 1080)], set(ct.KINDS), 1180)
+        self.assertEqual([(c['kind'], len(c['members'][0][1]['cues'])) for c in cards],
+                         [('title', 1), ('ed', 2)])
+
+    def test_cards_sharing_the_screen_are_never_approvable(self):
+        # both are on screen in the reference frame, so the mask covers both
+        cards = ct.build_cards([('sub1', self._tail(), 1080)], set(ct.KINDS), 1180)
+        for card in cards:
+            meas = ct.flag_overlap(dict(confidence='high', flags=[]), card, cards)
+            self.assertEqual(meas['confidence'], 'low')
+            self.assertIn('overlapping_card', meas['flags'])
+        alone = ct.flag_overlap(dict(confidence='high', flags=[]), cards[0], cards[:1])
+        self.assertEqual(alone, dict(confidence='high', flags=[]))
+
     def test_track_label_from_override_name(self):
         self.assertEqual(ct.track_label('local/ep006_sub1_overrides.json', 'sub2'), 'sub1')
         self.assertEqual(ct.track_label('local/ep006_sub2_overrides.json', 'sub1'), 'sub2')
@@ -230,6 +257,40 @@ class ManifestAndOverridesTest(unittest.TestCase):
         self.assertEqual(ct.old_start_for(cue, ovs), 1325.34)
         # no matching override -> the cue's current start
         self.assertEqual(ct.old_start_for(cue, []), 1325.93)
+
+    def test_old_start_matches_partial_override_text(self):
+        # apply_overrides treats the override text as a substring of the cue
+        cue = dict(style='def2', start=1422.48, end=1424.23,
+                   text='Preview of the Next Episode      (WARNING: SPOILERS AHEAD!)')
+        ovs = [dict(style='def2', text='Preview of the Next Episode',
+                    old_start=1422.8, start=1422.48, end=1424.23)]
+        self.assertEqual(ct.old_start_for(cue, ovs), 1422.8)
+
+    def test_old_start_prefers_the_whole_text(self):
+        cue = dict(style='def2', text='Hello there', start=5.0, end=6.0)
+        ovs = [dict(style='def2', text='Hello', old_start=1.0, start=5.0),
+               dict(style='def2', text='Hello there', old_start=2.0, start=5.0)]
+        self.assertEqual(ct.old_start_for(cue, ovs), 2.0)
+
+    def test_load_overrides_accepts_what_the_pipeline_accepts(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / 'signs.json').write_text(json.dumps([{'text': 'a'}]))
+            (Path(td) / 'credits.json').write_text(
+                json.dumps({'note': 'x', 'overrides': [{'text': 'b'}]}))
+            got = ct.load_overrides('signs.json:credits.json', td)
+            self.assertEqual([o['text'] for o in got], ['a', 'b'])
+            self.assertEqual(ct.load_overrides('', td), [])
+
+    def test_load_overrides_stops_on_a_missing_or_broken_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(SystemExit, 'nope.json'):
+                ct.load_overrides('nope.json', td)
+            (Path(td) / 'bad.json').write_text('{')
+            with self.assertRaisesRegex(SystemExit, 'bad.json'):
+                ct.load_overrides('bad.json', td)
 
     def test_plain_strips_tags(self):
         self.assertEqual(ct.plain('{\\an6}hello\\Nworld'), 'hello world')
