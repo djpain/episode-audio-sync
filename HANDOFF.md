@@ -478,3 +478,18 @@ ten. 0 clipped, 0 mask intersections, video/audio streamhash equal to the
 .previous mux, embedded subtitles equal the work ASS. Preview, ED-credit and
 next-episode cards were NOT reliably measured (the box picks up scene text)
 and are untouched.
+
+## 2026-12-28 — ep6 prompt retired, old backups deleted
+
+- `The old ep6 prompt file` deleted at the user's request; its standing rules were
+  migrated into `DATA/PROJECT_RULES.md` "User rules" 14-16
+  (build/verify workflow + verify_sync thresholds, vision/model rules, redo
+  procedure). `PROJECT_RULES.md` is the canonical rules file.
+- Old backups deleted (56.65 GB): all `.prevN` except the newest per episode
+  (kept: ep1 `.prev2`, ep2 `.prev3`, ep3 `.prev2`, ep4 `.prev3`, ep5 `.prev3`,
+  ep6 `.prev4`, ep7 `.prev4`, ep8 `.prev3`, ep9 `.prev1`, ep10 `.prev3`;
+  30 GB), the four `ep7`/`ep8` `.synced.old01.ass`, `local/*.bak-centre`, and
+  the `/tmp` override/subs backups.
+- `PROJECT_RULES.md` wording: "1 chapter" -> "1 chapter edition"; Arial-Italic is
+  attached only when the ASS uses italic (ep10 ships 9 attachments); the
+  episode-title retime method and values are recorded under rule 11.
