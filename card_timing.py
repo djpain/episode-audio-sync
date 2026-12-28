@@ -471,6 +471,16 @@ def measure_card(video, size, dur, card, win=3.0, thr=THR, search_lo=None):
     return res
 
 
+def moves_cue(d_start, d_end, tol=0.05):
+    """True when a proposed edge would move the cue by more than a frame.
+
+    Contact sheets are due for every non-high row AND for any high row that
+    would change the cue: the ep1 ED drift rows measure high but still need a
+    sheet for the user's yes/no.
+    """
+    return any(d is not None and abs(d) > tol for d in (d_start, d_end))
+
+
 def sheet_times(meas):
     s, e = meas.get('meas_onset'), meas.get('meas_offset')
     if s is None or e is None:
@@ -510,9 +520,14 @@ def run_manifest(manifest, out=None, sheets=None, kinds=KINDS, win=3.0,
         meas = measure_card(video, size, dur, card, win, thr, search_lo=search_lo)
         if card['kind'] == 'ed' and meas.get('meas_offset') is not None:
             cursor = meas['meas_offset'] - 0.1
+        moved = False
         for label, grp in card['members']:
             for c in grp['cues']:
                 ms, me = meas['meas_onset'], meas['meas_offset']
+                ds = None if ms is None else round(ms - c['start'], 3)
+                de = None if me is None else round(me - c['end'], 3)
+                if moves_cue(ds, de):
+                    moved = True
                 rows.append({
                     'track': label, 'kind': card['kind'], 'style': c['style'],
                     'old_start': old_start_for(c, ovs.get(label, [])),
@@ -521,8 +536,7 @@ def run_manifest(manifest, out=None, sheets=None, kinds=KINDS, win=3.0,
                     'meas_onset': ms, 'meas_t50': meas['meas_t50'],
                     'meas_offset': me,
                     'proposed_start': ms, 'proposed_end': me,
-                    'd_start': None if ms is None else round(ms - c['start'], 3),
-                    'd_end': None if me is None else round(me - c['end'], 3),
+                    'd_start': ds, 'd_end': de,
                     'confidence': meas['confidence'],
                     'flags': meas['flags'],
                     'roi': meas.get('roi'),
@@ -534,7 +548,7 @@ def run_manifest(manifest, out=None, sheets=None, kinds=KINDS, win=3.0,
             '-' if meas['meas_offset'] is None else '%.3f' % meas['meas_offset'],
             meas['confidence'],
             (' [' + ','.join(meas['flags']) + ']') if meas['flags'] else ''))
-        if sheets and meas['confidence'] != 'high':
+        if sheets and (meas['confidence'] != 'high' or moved):
             ts = sheet_times(meas)
             if ts:
                 name = 'ep%03d_card_%s_%04d.png' % (int(ep), card['kind'], int(round(card['start'])))

@@ -108,6 +108,13 @@ class AnalyzeTest(unittest.TestCase):
         noisy = rng.normal(0.0, 3.0, 200)
         self.assertGreater(ct.noise_threshold(noisy, 100.0), ct.VIS_MIN)
 
+    def test_moves_cue_threshold_for_sheets(self):
+        # a high-confidence row still needs a sheet when it would move the cue
+        self.assertFalse(ct.moves_cue(None, None))
+        self.assertFalse(ct.moves_cue(0.02, -0.03))
+        self.assertTrue(ct.moves_cue(0.2, None))
+        self.assertTrue(ct.moves_cue(None, -0.1))
+
     def test_absent_frame_noise_raises_threshold_over_floor(self):
         # with sigma 4 noise on the absent frames the threshold must be the
         # 4*noise term (~0.15), not the 0.10 floor; the old lower-half MAD
