@@ -121,6 +121,20 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(ct.sheet_times(meas, dur=1353.75),
                          [1349.8, 1350.0, 1350.2, 1353.5, 1353.7])
 
+    def test_ed_cursor_only_from_clean_rows(self):
+        # a low/none row must not advance the ED sequence cursor
+        self.assertIsNone(ct.ed_cursor(dict(confidence='low', meas_offset=1250.0)))
+        self.assertIsNone(ct.ed_cursor(dict(confidence='none')))
+        self.assertAlmostEqual(ct.ed_cursor(dict(confidence='high', meas_offset=1250.0)), 1249.9)
+        self.assertAlmostEqual(ct.ed_cursor(dict(confidence='medium', meas_offset=1250.0)), 1249.9)
+
+    def test_ed_search_lo_clamped_to_cue_window(self):
+        card = {'start': 1340.0, 'end': 1345.0}
+        self.assertIsNone(ct.ed_search_lo(None, card, 1337.0))
+        self.assertEqual(ct.ed_search_lo(1344.5, card, 1337.0), 1340.0)
+        self.assertEqual(ct.ed_search_lo(1331.0, card, 1337.0), 1337.0)
+        self.assertEqual(ct.ed_search_lo(1339.0, card, 1337.0), 1339.0)
+
     def test_absent_frame_noise_raises_threshold_over_floor(self):
         # with sigma 4 noise on the absent frames the threshold must be the
         # 4*noise term (~0.15), not the 0.10 floor; the old lower-half MAD

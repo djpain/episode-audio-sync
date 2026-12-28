@@ -447,7 +447,8 @@ def measure_card(video, size, dur, card, win=3.0, thr=THR, search_lo=None):
             if t_ref is not None:
                 flags.append('ref_from_pad')
     else:
-        t_ref = pick_ref(video, size, max(0.0, search_lo), t1, thr)
+        lo = ed_search_lo(search_lo, card, t0)
+        t_ref = pick_ref(video, size, max(0.0, lo), t1, thr)
         if t_ref is None:
             return dict(flags=['no_ref'], confidence='none', meas_onset=None,
                         meas_t50=None, meas_offset=None, contrast=None, roi=None)
@@ -469,6 +470,27 @@ def measure_card(video, size, dur, card, win=3.0, thr=THR, search_lo=None):
         res['roi'] = mm['roi']
     res['t_ref'] = round(t_ref, 3)
     return res
+
+
+def ed_cursor(meas):
+    """Cursor for the next ED ref search (previous card's offset - 0.1).
+
+    Only a clean (high/medium) row advances it: a low span_mismatch overrun
+    used to push the next card's search past that card's real onset (ep5
+    off-by-one, ep8 cast2/cast3, ep10 cast2).
+    """
+    if meas.get('confidence') not in ('high', 'medium'):
+        return None
+    off = meas.get('meas_offset')
+    return None if off is None else off - 0.1
+
+
+def ed_search_lo(cursor, card, t0):
+    """Start of the ED ref search: the cursor, clamped to the cue window
+    (never later than the cue start, never before the normal window start)."""
+    if cursor is None:
+        return None
+    return max(t0, min(cursor, card['start']))
 
 
 def moves_cue(d_start, d_end, tol=0.05):
@@ -523,8 +545,10 @@ def run_manifest(manifest, out=None, sheets=None, kinds=KINDS, win=3.0,
     for card in cards:
         search_lo = cursor if (card['kind'] == 'ed' and cursor is not None) else None
         meas = measure_card(video, size, dur, card, win, thr, search_lo=search_lo)
-        if card['kind'] == 'ed' and meas.get('meas_offset') is not None:
-            cursor = meas['meas_offset'] - 0.1
+        if card['kind'] == 'ed':
+            nc = ed_cursor(meas)
+            if nc is not None:
+                cursor = nc
         moved = False
         for label, grp in card['members']:
             for c in grp['cues']:
