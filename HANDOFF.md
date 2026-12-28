@@ -511,10 +511,10 @@ and are untouched.
   `eof_bounded` (confidence kept, not `window_edge`).
 - Zero-pad the manifest path (`printf 'local/ep%03d.tsv' N`); a shell loop over
   `local/ep00$n.tsv` makes `local/ep0010.tsv` and crashes at ep10.
-- ED sequence cursor (previous card's offset - 0.1) only advances from
-  high/medium rows and is clamped to the next cue's start (`ed_cursor`,
-  `ed_search_lo`): a low span_mismatch overrun used to shift the following
-  ED cards by one (ep5) or pick the wrong card (ep8, ep10).
+- ED sequence cursor (previous card's offset - 0.1) only advances from clean
+  high/medium rows (`ed_cursor`): a low span_mismatch overrun used to shift
+  the following ED cards by one (ep5) or pick the wrong card (ep8, ep10).
+  Not clamped to the cue start - a clamp broke ep1 cast3 (cross-dissolve).
 - First full run 2026-12-28: all 10 proposals regenerated with `card_timing.py`,
   56 contact sheets; output is deterministic (ep6 identical across two runs).
   The five agent scanners were deleted on user approval (2026-12-28).
