@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Unit tests for contact_sheet.py pure time helpers."""
+"""Tests for contact_sheet.py (the sheet tests need ffmpeg)."""
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -38,6 +41,32 @@ class EdgeTimesTest(unittest.TestCase):
         ts = cs.edge_times(100.0, 105.0)
         self.assertTrue(all(abs((ts[i + 1] - ts[i]) - 0.1) < 1e-6 for i in range(10)))
         self.assertTrue(all(abs((ts[i + 1] - ts[i]) - 0.1) < 1e-6 for i in range(11, 21)))
+
+
+
+@unittest.skipIf(not shutil.which('ffmpeg'), 'missing ffmpeg')
+class MakeSheetTest(unittest.TestCase):
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.d = Path(td.name)
+        self.video = self.d / 'v.mkv'
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                        'testsrc=size=320x240:rate=25:duration=2', '-c:v', 'mpeg4',
+                        str(self.video)], check=True)
+
+    def test_times_past_the_last_frame_are_left_out(self):
+        from PIL import Image
+        out = self.d / 'o.png'
+        n = cs.make_sheet(self.video, [1.0, 1.5, 3.0], out, cols=3, band=1.0, width=80)
+        self.assertEqual(n, 2)
+        im = Image.open(out).convert('L')
+        self.assertGreater(im.crop((80, 20, 160, 60)).getextrema()[1], 0)
+        self.assertEqual(im.crop((160, 0, 240, 60)).getextrema(), (0, 0))
+
+    def test_no_frame_at_all_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, 'no frames'):
+            cs.make_sheet(self.video, [3.0, 4.0], self.d / 'o.png')
 
 
 if __name__ == '__main__':

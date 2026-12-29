@@ -281,6 +281,35 @@ class RunnerStatusTest(unittest.TestCase):
         self.assertNotEqual(cp.returncode, 0)
         self.assertIn('not in the manifest: 99', cp.stderr)
 
+    def test_edited_overrides_redo_only_their_own_episode(self):
+        rows = []
+        for n in ('001', '002'):
+            ep = self.d / 'work' / f'ep{n}'
+            ep.mkdir(exist_ok=True)
+            (ep / 'streams.tsv').write_text('')
+            files = {k: self.d / f'{n}_{k}' for k in ('raw.ass', 'plan.json', 'ov.json')}
+            files['raw.ass'].write_text(ASS)
+            files['plan.json'].write_text(json.dumps(PLAN))
+            files['ov.json'].write_text('[]')
+            for p in files.values():
+                os.utime(p, (1000, 1000))
+            for stage in ('probe', 'extract', 'sync', 'refine', 'verify', 'subs', 'chapters'):
+                (ep / f'.{stage}.done').touch()
+                os.utime(ep / f'.{stage}.done', (2000, 2000))
+            row = dict.fromkeys(COLS, '')
+            row.update(ep=n, target=str(self.target), out=str(self.d / f'{n}.mkv'),
+                       subs=str(files['raw.ass']), subs_ref='target',
+                       subs_plan=str(files['plan.json']), subs_overrides=str(files['ov.json']))
+            rows.append('\t'.join(row[c] for c in COLS))
+        os.utime(self.d / '001_ov.json', (3000, 3000))      # only ep001 was edited
+        self.manifest.write_text('\n'.join(rows) + '\n')
+        cp = self.run_script('--stop-after', 'subs')
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        note = 'subtitle inputs newer'
+        self.assertIn(note, (self.d / 'work/ep001/run.log').read_text())
+        log2 = self.d / 'work/ep002/run.log'
+        self.assertNotIn(note, log2.read_text() if log2.exists() else '')
+
 
 if __name__ == '__main__':
     unittest.main()

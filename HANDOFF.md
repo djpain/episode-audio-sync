@@ -549,3 +549,21 @@ and are untouched.
 - `fit_subs.py`: the Whisper pre-pass now guides the fit (offsets up to 120 s).
   On ep1-5 it is within 0.2-0.33 s (median) of the accepted plans.
 - Full suite: 223 tests.
+
+## 2026-12-29 - vision-model double check
+
+- `caption_vlm_check.py` checks caption position and times with a vision model
+  (see `docs/SUBTITLE_RULES.md`). On ep1-10 it read all 166 captions. The median
+  distance from the subtitle x was 4 px. It flagged 8: five real errors, one
+  fade-out, one end card that fades in and out, and one cue that covers two cards.
+- As a test, it checked ep1 with the times from before the sign pass. It flagged
+  the 30 captions that had wrong times and passed the 4 that were correct.
+- `contact_sheet.py` leaves out times past the last frame. An edited override file
+  no longer makes `sync-episodes.sh` redo the later episodes of the manifest.
+- `sign_overrides.py` still takes bright background as part of a caption, so its
+  x can be wrong. Check new episodes with `caption_vlm_check.py`.
+- The caption corrections and 52 dialogue moves are in ep1-9. ep10 needed none.
+- `--no-lift` does not move dialogue that already has a source `\pos` or
+  `MarginV`, so such a line can stay far above the burned-in name. The 52 lines
+  have overrides. The code still has this gap: check new episodes for it.
+- Full suite: 244 tests.

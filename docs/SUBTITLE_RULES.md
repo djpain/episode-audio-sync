@@ -181,6 +181,22 @@ cut under 0.2 s in the ep4/5 plans.
   the non-`mactitle` entries from the subtitle drafts (`smallfont`, karaoke
   lines and other styles). Drop any superseded `mactitle` entries.
 
+## Vision-model double check (`caption_vlm_check.py`)
+
+Run this check on the new ASS files of both tracks before you rebuild an episode
+with changed sign captions. Build the ASS to a scratch folder first.
+
+- The model is a check, not a source of values. Take values from a pixel
+  measurement. When the two disagree, look at the frame.
+- Do not tell the model the expected value, and do not ask it "is this centred?".
+  Ask it to box the text, and compare in code.
+- One read of the full width is only good to tens of pixels. The script reads each
+  end of the caption again in zoomed windows, and two windows must agree.
+- Some captions have two Japanese lines. The script uses the extent of both.
+- `unread` is not a pass. Look at the frame.
+- It checks centre-anchored cues in the lower half of the picture only. Use
+  `title_align.py` and `card_timing.py` for title cards.
+
 ## Dialogue lift (`retime_subs.lift_dialogue_over_signs`)
 
 The function runs automatically after the overrides on ASS/SSA files. Pass

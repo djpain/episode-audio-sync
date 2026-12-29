@@ -50,7 +50,11 @@ def probe_size(video):
 
 
 def make_sheet(video, times, out, cols=3, band=0.4, width=720):
-    """Render one cell per time and tile them in a cols-wide PNG grid."""
+    """Render one cell per time and tile them in a cols-wide PNG grid.
+
+    Times past the last frame have no picture and are left out (with a note on
+    stderr).  Returns the number of cells.
+    """
     from PIL import Image, ImageDraw
     w, h = probe_size(video)
     if not 0 < band <= 1:
@@ -70,11 +74,16 @@ def make_sheet(video, times, out, cols=3, band=0.4, width=720):
             if r.returncode:
                 raise RuntimeError(f'ffmpeg failed at t={t}: '
                                    f'{r.stderr.decode(errors="replace")[-300:]}')
+            if not os.path.exists(png):     # ffmpeg writes nothing past the last frame
+                print(f'no frame at t={t:.2f} (past the end), left out', file=sys.stderr)
+                continue
             im = Image.open(png).convert('RGB')
             d = ImageDraw.Draw(im)
             d.rectangle([0, 0, 72, 14], fill=(0, 0, 0))
             d.text((2, 1), f'{t:.2f}', fill=(255, 255, 0))
             cells.append(im)
+    if not cells:
+        raise ValueError(f'no frames at the given times in {video}')
     cw, chh = cells[0].size
     cols = max(1, cols)
     rows = (len(cells) + cols - 1) // cols
@@ -83,7 +92,7 @@ def make_sheet(video, times, out, cols=3, band=0.4, width=720):
         sheet.paste(im, ((i % cols) * cw, (i // cols) * chh))
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out)
-    return out
+    return len(cells)
 
 
 def main():
@@ -110,8 +119,8 @@ def main():
     else:
         times = window_times(a.t0, a.t1, a.step)
         cols = a.cols if a.cols is not None else 3
-    make_sheet(a.video, times, a.out, cols=cols, band=a.band, width=a.width)
-    print(f'{a.out} ({len(times)} cells)')
+    n = make_sheet(a.video, times, a.out, cols=cols, band=a.band, width=a.width)
+    print(f'{a.out} ({n} cells)')
 
 
 if __name__ == '__main__':

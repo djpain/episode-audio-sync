@@ -374,6 +374,26 @@ The crop band is a fraction of frame height (default bottom 0.4) and the
 script scales each cell to `--width 720`. Needs Pillow (same as
 `visual_check.py`).
 
+### Vision-model check (caption_vlm_check.py)
+
+`caption_vlm_check.py` double-checks the position and the times of the sign
+captions with a vision model:
+
+```
+uv run python caption_vlm_check.py VIDEO ASS [ASS ...] --out REPORT.json \
+    [--sheets DIR] [--style mactitle] [--endpoint local/vlm_endpoint.txt]
+```
+
+`VIDEO` is the target video without burned subtitles. Give the ASS files of both
+tracks. The model gets plain frames only. It does not see the subtitles or the
+values under test. The script flags a cue more than 20 px (on a 1440 px frame)
+from the centre of the burned-in text, and a cue that starts or ends more than
+0.2 s from the caption. It also flags a caption that the model cannot read. The
+exit status is 0 with no flags, 1 with flags and 2 when the check cannot run.
+
+The endpoint file has a `URL:` line and an `API key:` line for an OpenAI-style
+chat server with a vision model. Keep this file in `local/`.
+
 ### Fonts
 
 The `subs` stage reads the font families named by each ASS subtitle: the

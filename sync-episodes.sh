@@ -290,7 +290,7 @@ run_episode() {
   # When the retime columns are set, newer plan/override/source inputs redo
   # the subs and mux stages.
   if stage_done subs && [[ -n $subs_plan || -n $subs_overrides || -n $subs2_overrides ]]; then
-    local -a sin=("$subs" "$subs2" "$subs_plan") sin_list=()
+    local -a sin=("$subs" "$subs2" "$subs_plan") sin_list=() sin_ov=()
     local sin_fone
     for sin_fone in "$subs_overrides" "$subs2_overrides"; do
       [[ -z $sin_fone ]] && continue
