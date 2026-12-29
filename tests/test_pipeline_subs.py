@@ -3,6 +3,7 @@
 
 Run: python3 -m unittest discover -s tests -v
 """
+import hashlib
 import json
 import os
 import shutil
@@ -118,6 +119,20 @@ class SubsStageTest(unittest.TestCase):
         self.assertEqual((self.ep / 'subtitles2.ass').read_bytes(),
                          self.raw2.read_bytes())
         self.assertTrue((self.ep / '.subs.done').exists())
+
+    @unittest.skipIf(os.geteuid() == 0, 'root ignores directory permissions')
+    def test_old_fonts_that_cannot_be_removed_stop_the_build(self):
+        # the leftover fonts were not listed again, so the MKV got no fonts at all
+        fonts = self.ep / 'fonts'
+        fonts.mkdir()
+        (fonts / 'old.ttf').write_bytes(b'font')
+        fonts.chmod(0o555)
+        self.addCleanup(fonts.chmod, 0o755)
+        self.write_manifest(ncols=16, subs2=str(self.raw2))
+        cp = self.run_subs()
+        self.assertNotEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        self.assertIn('cannot remove', self.log())
+        self.assertFalse((self.ep / '.subs.done').exists())
 
     def test_plan_and_overrides_retime_both_tracks(self):
         self.write_manifest(
@@ -255,6 +270,35 @@ class RunnerStatusTest(unittest.TestCase):
             ['bash', str(SCRIPT), '--manifest', str(self.manifest),
              '--work', str(self.d / 'work'), *args],
             env=self.env, capture_output=True, text=True)
+
+    def write_dialogue(self, late):
+        """Subtitles ``late`` seconds after the usual 0.2 s, and the cached speech."""
+        clock = lambda t: f'{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}'
+        times = range(5, 1200, 10)
+        head = ASS[:ASS.index('Dialogue:')]
+        (self.ep / 'subtitles.ass').write_text(head + ''.join(
+            f'Dialogue: 0,{clock(t + 0.2 + late)},{clock(t + 2)},def2,,0,0,0,,Line\n'
+            for t in times))
+        audio = self.ep / 'target_audio.mka'
+        audio.write_bytes(b'audio')
+        (self.ep / 'whisper.json').write_text(json.dumps(dict(
+            model='large-v3', audio_sha256=hashlib.sha256(b'audio').hexdigest(),
+            segments=[dict(start=float(t), end=t + 2.0, text='x') for t in times])))
+
+    def test_mistimed_dialogue_is_not_muxed(self):
+        self.write_dialogue(late=0.6)
+        cp = self.run_script()
+        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+        self.assertIn('NEEDS_REVIEW', cp.stdout)
+        self.assertIn('usual offset', (self.ep / 'speech_check.log').read_text())
+        self.assertFalse(self.out.exists())
+        self.assertFalse((self.ep / '.mux.done').exists())
+
+    def test_well_timed_dialogue_passes_the_speech_check(self):
+        self.write_dialogue(late=0.0)
+        self.run_script()
+        self.assertIn('speech check OK', (self.ep / 'speech_check.log').read_text())
+        self.assertFalse((self.ep / 'needs_review').exists())
 
     def test_failed_final_rename_fails_the_episode(self):
         stub = self.d / 'bin'

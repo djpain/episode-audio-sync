@@ -53,6 +53,37 @@ class TestVerifySubs(unittest.TestCase):
         self.assertEqual((s['n_matched'], s['n_unmatched']), (2, 1))
         self.assertEqual(s['mean_ms'], -200.0)
 
+    @staticmethod
+    def rows(offset_ms, step=10, end=1400):
+        """One matched line every ``step`` seconds; offset_ms(t) is its offset."""
+        return [dict(start=float(t), offset_ms=float(offset_ms(t))) for t in range(0, end, step)]
+
+    def test_gate_passes_steady_timing(self):
+        self.assertEqual(vs.gate_problems(self.rows(lambda t: 200 + 250 * (t % 3 - 1))), [])
+
+    def test_gate_flags_constant_offset_drift_and_a_jump(self):
+        for name, f in (('late', lambda t: 600), ('early', lambda t: -200),
+                        ('drift', lambda t: -300 + 0.8 * t),
+                        ('jump', lambda t: 200 if t < 1080 else -400)):
+            with self.subTest(name):
+                self.assertTrue(vs.gate_problems(self.rows(f)))
+
+    def test_gate_names_the_part_that_is_off(self):
+        problems = vs.gate_problems(self.rows(lambda t: 800 if 360 <= t < 540 else 200))
+        self.assertEqual(problems, ['6:00-9:00: +600 ms from the usual offset (18 lines)'])
+
+    def test_gate_flags_random_matches_that_average_out(self):
+        # subtitles that are seconds off meet a random line: offsets spread around 0
+        problems = vs.gate_problems(self.rows(lambda t: (t * 7 % 290) * 10 - 1450 + 150))
+        self.assertEqual(len(problems), 1)
+        self.assertIn('lines are within', problems[0])
+
+    def test_gate_does_not_pass_what_it_cannot_measure(self):
+        self.assertTrue(vs.gate_problems([]))
+        self.assertTrue(vs.gate_problems(self.rows(lambda t: 200, step=60)))
+        lost = [dict(start=float(t), offset_ms=None) for t in range(0, 1400, 10)]
+        self.assertTrue(vs.gate_problems(lost))
+
     def test_uncovered_speech(self):
         segs = [{'start': 1.0, 'end': 2.5, 'text': 'x'},
                 {'start': 5.0, 'end': 6.5, 'text': 'y'}]

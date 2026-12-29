@@ -18,7 +18,9 @@ Also reports:
   unmatched: dialogue cues with no onset within --max-match seconds
   uncovered_speech: Whisper segments >= --min-speech seconds with no cue
 
-Exit status is 0 unless a hard error occurs. This is a report, not a gate.
+Exit status is 0 unless a hard error occurs.  With --gate it is 1 when the
+dialogue does not follow the speech (see gate_problems); sync-episodes.sh runs
+that before the mux.
 """
 import argparse
 import bisect
@@ -29,6 +31,17 @@ import sys
 from pathlib import Path
 
 EPS = 1e-6
+
+# --gate.  Set on 20 tracks of 10 episodes: correct tracks are at most 0.21 s from
+# USUAL_MS in every window and have 77% or more of their lines near it.  Tracks with
+# wrong times were 0.45 s or more off in a window; shifted by 2-90 s, 38% or less.
+USUAL_MS = 200.0        # cue start minus Whisper onset of a correct track
+WINDOW = 180.0          # seconds
+WINDOW_LINES = 12       # matched lines a window needs to be judged
+WINDOW_TOL_MS = 300.0   # largest distance of a window's median from USUAL_MS
+MIN_WINDOWS = 3
+NEAR_MS = 500.0
+NEAR_SHARE = 0.60
 
 
 def sha256_file(path):
@@ -128,6 +141,38 @@ def summarize(rows, n_cues):
     )
 
 
+def gate_problems(rows):
+    """Reasons why the dialogue does not follow the speech; [] when it does.
+
+    ``rows`` are match_cues rows of the whole episode.  Windows catch an offset, a
+    drift and a jump.  The share of near lines catches subtitles that are seconds
+    off: those meet some other line, and their medians can average out.
+    """
+    problems, judged = [], 0
+    clock = lambda t: f'{int(t // 60)}:{int(t % 60):02d}'
+    end = max((r['start'] for r in rows), default=0.0)
+    for k in range(int(end // WINDOW) + 1):
+        lo, hi = k * WINDOW, (k + 1) * WINDOW
+        vals = sorted(r['offset_ms'] for r in rows
+                      if r['offset_ms'] is not None and lo <= r['start'] < hi)
+        if len(vals) < WINDOW_LINES:
+            continue
+        judged += 1
+        off = vals[len(vals) // 2] - USUAL_MS
+        if abs(off) > WINDOW_TOL_MS:
+            problems.append(f'{clock(lo)}-{clock(hi)}: {off:+.0f} ms from the usual offset '
+                            f'({len(vals)} lines)')
+    if judged < MIN_WINDOWS:
+        problems.append(f'only {judged} windows have enough lines to judge '
+                        f'(need {MIN_WINDOWS})')
+    near = sum(r['offset_ms'] is not None and abs(r['offset_ms'] - USUAL_MS) <= NEAR_MS
+               for r in rows)
+    if rows and near < NEAR_SHARE * len(rows):
+        problems.append(f'only {100 * near // len(rows)}% of the lines are within '
+                        f'{NEAR_MS:.0f} ms of the usual offset (need {NEAR_SHARE:.0%})')
+    return problems
+
+
 def uncovered_speech(segments, cues, min_speech=1.0, exclude=()):
     out = []
     for s in segments:
@@ -208,6 +253,8 @@ def main():
     ap.add_argument('--min-speech', type=float, default=1.0)
     ap.add_argument('--exclude', action='append', default=[],
                     help='skip cues/speech starting in START-END (repeatable)')
+    ap.add_argument('--gate', action='store_true',
+                    help='exit 1 when the dialogue does not follow the speech')
     ap.add_argument('--sections', default='',
                     help='comma list of [name:]START-END for section stats')
     a = ap.parse_args()
@@ -268,7 +315,14 @@ def main():
               f'p90|.| {st["p90_abs_ms"]} ms')
     print(f'  unmatched cues: {len(report["unmatched"])}, '
           f'uncovered speech: {len(report["uncovered_speech"])}')
+    if a.gate:
+        problems = gate_problems(rows)
+        for p in problems:
+            print(f'  {p}')
+        print(f'speech check {"FAILED" if problems else "OK"}: {a.subs}')
+        return 1 if problems else 0
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

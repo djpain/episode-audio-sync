@@ -459,7 +459,10 @@ in `work/epNNN/verify.json` and `work/epNNN/fix_*/refine.txt`.
 
 `verify_subs.py` (run through `verify_subs.sh`) transcribes the episode audio
 with a local Whisper model and reports how dialogue cue starts line up with
-speech onsets. It is a report only and is not part of the pipeline gate.
+speech onsets. By itself it is a report. With `--gate` it exits 1 when the
+dialogue is offset, drifts or jumps against the speech. `sync-episodes.sh` runs
+that on each ASS/SSA track before the mux. A track that fails, or that cannot be
+checked (no whisper extra and no cached `whisper.json`), gives `NEEDS_REVIEW`.
 
 Set up the whisper extra once. It downloads the Whisper model to the Hugging
 Face cache:
@@ -661,7 +664,7 @@ The dev dependency group also has `pytest`, which runs the same tests:
 - 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
   clamping at both ends, snapping in removed material, chapter ends and
   ffmetadata output.
-- 8 tests for `resolve_fonts.py`: ASS style and `\fn` families in order, plain
+- 9 tests for `resolve_fonts.py`: ASS style and `\fn` families in order, plain
   text subtitles, folder order, copying every face of a family, the unresolved
   family error, the unchanged list when no font is missing, and italic-face
   detection/copying.
@@ -679,7 +682,7 @@ The dev dependency group also has `pytest`, which runs the same tests:
   alpha hiding).
 - 5 tests for `contact_sheet.py`: window time stepping, edge-review time
   pairs, and argument validation.
-- 12 tests for `sync-episodes.sh` (`test_pipeline_subs.py`): final rename failure, `--only`
+- 16 tests for `sync-episodes.sh` (`test_pipeline_subs.py`): final rename failure, `--only`
   matching, and the `subs` stage: legacy 16-column
   copy, plan+overrides retime on both tracks, overrides without a plan,
   missing plan/override failure and no partial output, and marker
@@ -694,7 +697,7 @@ The dev dependency group also has `pytest`, which runs the same tests:
 - 7 tests for `title_align.py`: text blocks, scaling and the kept y anchor.
 - 3 tests for `verify_sync.py`: a synced track that ends early fails.
 - 1 test for `visual_check.py`: a review clip shows the cues of its own time.
-- 6 tests for `verify_subs.py`: cue filtering, utterance onsets (gaps, pauses,
+- 11 tests for `verify_subs.py`: cue filtering, utterance onsets (gaps, pauses,
   segment starts), match/summary, uncovered speech and cache reuse.
 
 `tests/make_smoke_slice.sh` builds short slices from three files for a smoke

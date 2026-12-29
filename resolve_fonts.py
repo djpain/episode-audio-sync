@@ -258,11 +258,11 @@ def resolve(workdir, ass_files, font_dirs):
     for p in added:
         name = _safe_name(p.name)
         target = dest / name
-        if target.exists():
-            same = (hashlib.sha1(target.read_bytes()).digest()
-                    == hashlib.sha1(p.read_bytes()).digest())
-            if same:
-                continue
+        same = target.exists() and (hashlib.sha1(target.read_bytes()).digest()
+                                    == hashlib.sha1(p.read_bytes()).digest())
+        if same and name in {n for n, _ in rows}:
+            continue
+        if target.exists() and not same:
             stem, dot, suffix = name.rpartition('.')
             n = 2
             while target.exists():
@@ -270,7 +270,8 @@ def resolve(workdir, ass_files, font_dirs):
                 target = dest / cand
                 n += 1
             name = target.name
-        shutil.copy2(p, target)
+        if not same:
+            shutil.copy2(p, target)
         mime = MIME.get(target.suffix.lower(), 'application/octet-stream')
         rows.append((name, mime))
     (workdir / 'fonts.tsv').write_text(

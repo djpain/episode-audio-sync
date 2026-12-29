@@ -41,6 +41,9 @@
 # Stages per episode (markers .<stage>.done in the work dir):
 #   probe -> extract -> sync -> refine -> verify -> subs -> chapters -> mux
 # A failed verify marks the episode NEEDS_REVIEW and skips subs, chapters and mux.
+# Before the mux, verify_subs.py --gate compares the dialogue of each ASS/SSA track
+# with the speech (needs the whisper extra, or a cached whisper.json). A track that
+# fails, or cannot be checked, also gives NEEDS_REVIEW and no mux.
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -311,8 +314,8 @@ run_episode() {
     local -a liftargs=()
     [[ $subs_lift == 0 ]] && liftargs=(--no-lift)
     rm -f "$DIR"/subtitles.* "$DIR"/subtitles2.* "$DIR"/subtitle_src.* "$DIR"/subtitle.meta \
-      "$DIR"/fonts.tsv "$DIR"/subs2.meta
-    rm -rf "$DIR"/fonts
+      "$DIR"/fonts.tsv "$DIR"/subs2.meta && rm -rf "$DIR"/fonts \
+      || { logline "cannot remove the old subtitle files in $DIR (another user's?)"; return 2; }
     local sub1_file="" sub2_file="" sub2_ext=""
     if [[ -n $subs ]]; then
       local ref=${subs_ref:-src1} ref_label="" l ext s_in="$subs"
@@ -473,6 +476,23 @@ run_episode() {
       logline "output exists, refusing to overwrite: $out"
       return 2
     fi
+
+    # The dialogue must follow the speech. Whisper needs the CUDA library path
+    # that bin/python-whisper sets; with a cached transcript any Python will do.
+    local -a wpy=("$PY")
+    if "$ROOT/bin/python-whisper" -c '' 2>/dev/null; then wpy=("$ROOT/bin/python-whisper"); fi
+    local sfile
+    : > "$DIR/speech_check.log"
+    for sfile in "$DIR"/subtitles.ass "$DIR"/subtitles.ssa "$DIR"/subtitles2.ass "$DIR"/subtitles2.ssa; do
+      [[ -f $sfile ]] || continue
+      if ! "${wpy[@]}" "$ROOT/verify_subs.py" --gate --audio "$DIR/target_audio.mka" \
+          --subs "$sfile" --style def2 --cache "$DIR/whisper.json" >> "$DIR/speech_check.log" 2>&1; then
+        logline "dialogue does not follow the speech, or could not be checked: see $DIR/speech_check.log"
+        echo "$out" > "$DIR/needs_review"
+        echo "ep$ep: NEEDS_REVIEW ($DIR/speech_check.log)"
+        return 3
+      fi
+    done
     local part="${out%.mkv}.part.mkv"
     rm -f "$part"
 

@@ -30,7 +30,8 @@ commit message.
 - `./bin/python-whisper SCRIPT [ARGS]` runs a script in `.venv` and sets
   `LD_LIBRARY_PATH` from `.venv`'s `nvidia/*/lib` folders. `./verify_subs.sh`
   calls it. For an ad-hoc Whisper run, use `./bin/python-whisper`.
-- `verify_subs.sh` is report-only QA. It is not a pipeline gate. Its transcript
+- `verify_subs.sh` is report-only QA; `sync-episodes.sh` runs `verify_subs.py
+  --gate` before the mux and stops a mistimed track. The transcript
   cache is at `work/epNNN/whisper.json`. `fit_subs.py --whisper-cache` reuses
   that cache.
 - `visual_check.py OUT.mkv OUTDIR [--subs 0,1] [--clips]` makes contact sheets,
@@ -571,3 +572,19 @@ and are untouched.
   such a line is the bottom of the text. 48 local overrides were restated for
   this; ep1-10 draw the same as before.
 - Full suite: 254 tests.
+
+## 2026-12-29 - dialogue timing check before the mux
+
+- ep6-10 used an identity plan: the subtitle files were taken as already timed to
+  the target. Nothing compared them with the speech. ep7 was 0.6 s early, ep8
+  0.4 s late, and ep9 and ep10 drifted by about 1 s. ep6 was 0.1 s late.
+- `verify_subs.py --gate` now runs before the mux. A correct track starts its lines
+  about 0.2 s after the Whisper onset. The check fails when a 3-minute window is
+  more than 0.3 s from that, or when under 60% of the lines are within 0.5 s of it.
+  It passes ep1-6 and the retimed ep7-10, and fails the old ep7-10. The limits were
+  chosen on these episodes.
+- ep6-10 were retimed: ep6-8 with section offsets, ep9-10 through the src2 audio
+  plan with a constant lead. Cues timed to the picture kept their times.
+- A `fonts` folder that could not be removed gave an MKV with no fonts and `OK`.
+  The build now stops, and `resolve_fonts.py` lists a font that is already there.
+- Full suite: 263 tests.

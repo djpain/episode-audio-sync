@@ -69,6 +69,18 @@ class ResolveTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_font_already_in_the_folder_is_still_listed(self):
+        for d in (self.dir1, self.work / 'fonts'):
+            (d / 'new1.ttf').write_bytes(b'same')
+        (self.work / 'fonts.tsv').unlink()
+        ass = self.root / 'one.ass'
+        ass.write_text('[V4+ Styles]\nFormat: Name, Fontname\n'
+                       'Style: Default,New Font\n')
+        with mock.patch.object(rf, 'font_families', side_effect=fake_families):
+            rows = rf.resolve(self.work, [ass], [str(self.dir1)])
+        self.assertEqual([n for n, _ in rows], ['new1.ttf'])
+        self.assertIn('new1.ttf', (self.work / 'fonts.tsv').read_text())
+
     def test_first_font_dir_wins_per_family(self):
         def fams(path):
             return {
