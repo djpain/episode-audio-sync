@@ -311,10 +311,12 @@ each cue's window against bright picture activity in the video and emits
 
 For an `accept` row the draft also carries a `pos` entry (Japanese-text
 alignment rule, 2026-12-27, `docs/SUBTITLE_RULES.md`): x = the centre of the
-matched caption block (`signs_detect` x0/x1, scaled from the 720-wide detector
-to PlayResX), y = the cue's current anchor (its `\pos`, else the style's bottom
+Japanese row of the caption (`signs_detect` `cx`, scaled from the 720-wide
+detector to PlayResX), y = the cue's current anchor (its `\pos`, else the style's bottom
 anchor `PlayResY - MarginV`). A `pos`-only entry is written when the timing
-shift is within `--min-shift` but the x is more than 4 px off centre.
+shift is within `--min-shift` but the x is more than 4 px off centre. When the
+script cannot measure the centre it writes no x and prints `x not measured`: look
+at the frame. A cache from an older version has no `cx` and is detected again.
 `title_align.py VIDEO ASS --out FILE` does the same for title cards
 (`Karaoke Translation op`, the series-title style, a `TITLE:` name, a top-half `mactitle`
 title, the preview card): it measures the row-block bbox of the burned

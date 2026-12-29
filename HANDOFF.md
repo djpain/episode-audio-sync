@@ -560,10 +560,14 @@ and are untouched.
   the 30 captions that had wrong times and passed the 4 that were correct.
 - `contact_sheet.py` leaves out times past the last frame. An edited override file
   no longer makes `sync-episodes.sh` redo the later episodes of the manifest.
-- `sign_overrides.py` still takes bright background as part of a caption, so its
-  x can be wrong. Check new episodes with `caption_vlm_check.py`.
+- `sign_overrides.py` measured x from all bright pixels that appear with a
+  caption, background included. It now measures the two text rows and writes no x
+  when they disagree. On the 159 accepted captions of ep1-10: more than 20 px off
+  34 -> 2, largest error 446 -> 26 px, 32 not measured. The limits were chosen on
+  these episodes, so still run `caption_vlm_check.py` on new ones.
 - The caption corrections and 52 dialogue moves are in ep1-9. ep10 needed none.
-- `--no-lift` does not move dialogue that already has a source `\pos` or
-  `MarginV`, so such a line can stay far above the burned-in name. The 52 lines
-  have overrides. The code still has this gap: check new episodes for it.
-- Full suite: 244 tests.
+- `--no-lift` now also brings down dialogue that the source raised with `\pos`,
+  `\move` or MarginV. It strips the old alignment tag too, so a `pos` override on
+  such a line is the bottom of the text. 48 local overrides were restated for
+  this; ep1-10 draw the same as before.
+- Full suite: 254 tests.

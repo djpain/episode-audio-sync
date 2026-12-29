@@ -122,14 +122,14 @@ class MatchTest(unittest.TestCase):
         self.assertEqual(so.build_overrides(self.cues, v, 0.05), [])
         self.assertEqual(len(so.build_overrides(self.cues, v, 0.0)), 1)
 
-    def test_build_overrides_emits_pos_from_event_bbox(self):
+    def test_build_overrides_emits_pos_from_the_caption_centre(self):
         text = ('[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, '
                 'MarginR, MarginV, Effect, Text\n'
                 'Dialogue: 0,0:05:00.00,0:05:02.00,mactitle,,0,0,0,,'
                 '{\\pos(720,978.75)}Test sign\n')
         cues = so.parse_ass_cues(text, 'mactitle')
         ev = [dict(start=300.0, end=302.0, n=5000, fade=False, confidence=1.0,
-                   x0=150, x1=284, y0=800, y1=860)]
+                   cx=217, x0=20, x1=700, y0=800, y1=860)]
         v = [dict(cue=0, event=0, text='Test sign', cur_start=300.0, cur_end=302.0,
                   start=300.0, end=302.0, delta_start=0.0, delta_end=0.0,
                   status='accept', reason='')]
@@ -145,12 +145,22 @@ class MatchTest(unittest.TestCase):
                 '{\\pos(720,978.75)}Test sign\n')
         cues = so.parse_ass_cues(text, 'mactitle')
         ev = [dict(start=300.0, end=302.0, n=5000, fade=False, confidence=1.0,
-                   x0=350, x1=370, y0=800, y1=860)]
+                   cx=360, x0=350, x1=370, y0=800, y1=860)]
         v = [dict(cue=0, event=0, text='Test sign', cur_start=300.0, cur_end=302.0,
                   start=300.0, end=302.0, delta_start=0.0, delta_end=0.0,
                   status='accept', reason='')]
         self.assertEqual(so.build_overrides(cues, v, 0.05, events=ev,
                                             playres_x=1440.0), [])
+
+    def test_no_pos_when_the_caption_centre_is_not_measured(self):
+        ev = [dict(start=299.0, end=301.0, n=5000, fade=False, confidence=1.0,
+                   cx=None, x0=20, x1=300, y0=800, y1=860)]
+        m, _ = so.match_cues(self.cues, ev)
+        v = so.cue_status(self.cues, ev, m)
+        ov = so.build_overrides(self.cues, v, 0.05, events=ev,
+                                style_y=so.style_anchor_y(ASS))
+        self.assertEqual(ov[0]['start'], 299.0)
+        self.assertNotIn('pos', ov[0])
 
     def test_apply_overrides_round_trip(self):
         ev = [dict(start=299.0, end=301.0, n=5000, fade=False, confidence=1.0)]
@@ -262,6 +272,54 @@ class EventTest(unittest.TestCase):
         m = self._masks()
         times = [i * 0.1 for i in range(100)]
         self.assertEqual(so.find_events(m, times), [])
+
+
+@unittest.skipUnless(HAVE_NUMPY, 'needs numpy/scipy')
+class CaptionCentreTest(unittest.TestCase):
+    """Two text rows centred on x=360 (720x540 detector picture)."""
+    EVENT = dict(start=1.95, end=3.95)
+    TIMES = [i * 0.1 for i in range(60)]
+
+    def masks(self, *boxes):
+        import numpy as np
+        m = np.zeros((60, 540, 720), bool)
+        for x0, x1, y0, y1 in boxes:
+            m[20:40, y0:y1, x0:x1:3] = True         # upright strokes, dense like glyphs
+        return m
+
+    ROWS = ((250, 470, 398, 424), (280, 440, 450, 486))
+
+    def centre(self, m):
+        return so.caption_centre(m, self.TIMES, self.EVENT)
+
+    def test_centre_of_the_text_rows(self):
+        self.assertAlmostEqual(self.centre(self.masks(*self.ROWS)), 360, delta=2)
+
+    def test_picture_that_cuts_in_with_the_caption_is_ignored(self):
+        import numpy as np
+        m = self.masks(*self.ROWS)
+        rng = np.random.default_rng(1)
+        m[20:40, rng.integers(330, 540, 900), rng.integers(0, 230, 900)] = True   # stars
+        m[20:40, 330:540, 610:612] = True                                         # an edge
+        self.assertAlmostEqual(self.centre(m), 360, delta=2)
+
+    def test_picture_that_is_there_before_the_caption_is_ignored(self):
+        m = self.masks(*self.ROWS)
+        m[:, 398:424, 480:640:3] = True
+        self.assertAlmostEqual(self.centre(m), 360, delta=2)
+
+    def test_words_of_one_row_are_joined(self):
+        rows = ((200, 330, 398, 424), (380, 520, 398, 424), (280, 440, 450, 486))
+        self.assertAlmostEqual(self.centre(self.masks(*rows)), 360, delta=2)
+
+    def test_rows_that_disagree_give_no_centre(self):
+        self.assertIsNone(self.centre(self.masks((250, 470, 398, 424), (400, 560, 450, 486))))
+
+    def test_one_row_gives_no_centre(self):
+        self.assertIsNone(self.centre(self.masks(self.ROWS[0])))
+
+    def test_empty_picture_gives_no_centre(self):
+        self.assertIsNone(self.centre(self.masks()))
 
 
 if __name__ == '__main__':

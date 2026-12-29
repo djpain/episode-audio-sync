@@ -27,6 +27,7 @@ READ_MIN_DUR = 1.0        # seconds on screen
 READ_MAX_CPS = 20.0       # visible characters per second
 READ_MAX_SHRINK = 0.15    # source duration - target duration, seconds
 DIALOGUE_STYLES = ('def2',)
+RAISED_FRAC = 0.7          # dialogue anchored above this part of the frame height is raised
 POSITION_TAG = re.compile(r'\\(?:an[1-9]|a[1-9]|pos\s*\(|move\s*\()')
 POS_TAG = re.compile(r'\\(?:pos|move)\(([^)]*)\)')
 AN_TAG = re.compile(r'\\an([1-9])')
@@ -439,6 +440,17 @@ def apply_overrides(text, overrides):
     return ''.join(out)
 
 
+def _pos_ys(m):
+    """The y values of a POS_TAG match (one for \\pos, two for \\move)."""
+    ys = []
+    for tok in m.group(1).split(','):
+        try:
+            ys.append(float(tok))
+        except ValueError:
+            pass
+    return ys[:4][1::2]            # \\move(x1,y1,x2,y2,t1,t2): the times are not y
+
+
 def _ass_layout(text):
     """Parse ASS/SSA style alignments and event lines.
 
@@ -502,13 +514,7 @@ def _ass_layout(text):
     def is_bottom(c):
         m = POS_TAG.search(c['text'])
         if m:
-            ys = []
-            for tok in m.group(1).split(','):
-                try:
-                    ys.append(float(tok))
-                except ValueError:
-                    pass
-            ys = ys[:4][1::2]      # \move(x1,y1,x2,y2,t1,t2): the times are not y
+            ys = _pos_ys(m)
             if ys:
                 return any(y >= res_y / 2.0 for y in ys)
         m = AN_TAG.search(c['text'])
@@ -645,42 +651,64 @@ def lift_dialogue_over_signs(text):
 
 
 def strip_dialogue_top_alignment(text):
-    """Move source top-aligned dialogue back to the bottom (opt 3).
+    """Move raised source dialogue back to the bottom (opt 3).
 
     Some source ASS files carry the subber's own top alignment on dialogue
     cues (``\\an7``/``\\an8``/``\\an9`` or legacy ``\\a5``/``\\a6``/``\\a7``).
     With ``--no-lift`` the pipeline no longer lifts dialogue, but such a tag
-    still renders the cue at the top.  Strip the tag from dialogue cues that
-    have no explicit ``\\pos``/``\\move``; positioned cues and non-dialogue
-    styles keep their placement.  Returns (text, reverted) with one dict per
-    changed cue.
+    still renders the cue at the top.  Others raise a line above a burned-in
+    caption with ``\\pos``/``\\move`` or a large MarginV.  Strip the placement
+    from dialogue cues that are top-aligned without a position, or anchored
+    above RAISED_FRAC of the frame height.  Lower positioned dialogue,
+    next-episode cards and non-dialogue styles keep their placement.  Returns
+    (text, reverted) with one dict per changed cue.
     """
     lines, fields, cues, _, _ = _ass_layout(text)
     if not fields or 'style' not in fields or 'text' not in fields:
         return text, []
     ti = fields.index('text')
+    ni = fields.index('name') if 'name' in fields else None
+    mi = fields.index('marginv') if 'marginv' in fields else None
+    m = re.search(r'^PlayResY:\s*(\d+)', text, re.M | re.I)
+    res_y = float(m.group(1)) if m else 288.0
+
+    def is_card(c):
+        return ((ni is not None and 'title:' in c['parts'][ni].lower())
+                or 'preview of the next episode' in c['text'].lower())
+
+    def margin(c):
+        try:
+            return float(c['parts'][mi]) if mi is not None else 0.0
+        except ValueError:
+            return 0.0
 
     def plain(t):
         return re.sub(r'\{[^}]*\}', '', t).replace('\\N', ' ').strip()
 
     def repl(m):
-        inner = STRIP_TOP_ALIGN_TAG.sub('', m.group(1))
+        inner = STRIP_POS_TAG.sub('', m.group(1))
         return '{' + inner + '}' if inner.strip() else ''
 
     changed = {}
     reverted = []
     for ci, c in enumerate(cues, 1):
-        if c['style'] not in DIALOGUE_STYLES or POS_TAG.search(c['text']):
+        if c['style'] not in DIALOGUE_STYLES or is_card(c):
             continue
-        m = STRIP_TOP_ALIGN_TAG.search(c['text'])
-        if not m:
-            continue
-        new = re.sub(r'\{([^}]*)\}', repl, c['text'])
-        if new == c['text']:
+        m = POS_TAG.search(c['text'])
+        if m:
+            ys = _pos_ys(m)
+            raised = bool(ys) and max(ys) < RAISED_FRAC * res_y
+        else:
+            m = STRIP_TOP_ALIGN_TAG.search(c['text'])
+            raised = bool(m) or res_y - margin(c) < RAISED_FRAC * res_y
+        if not raised:
             continue
         reverted.append(dict(cue=ci, start=c['start'], end=c['end'],
-                             tag=m.group(0), text=plain(c['text'])))
-        c['parts'][ti] = new
+                             tag=m.group(0) if m else f'MarginV {margin(c):g}',
+                             text=plain(c['text'])))
+        c['parts'][ti] = re.sub(r'\{([^}]*)\}', repl, c['text'])
+        if margin(c):
+            c['parts'][mi] = '0'
         changed[c['li']] = c['key'] + ':' + ','.join(c['parts'])
     if not changed:
         return text, []

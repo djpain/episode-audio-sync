@@ -111,10 +111,14 @@ the Japanese text", covering "title cards and sign captions").
 - Clamp: x is only a starting point — if the moved cue is clipped (the
   `sign_collisions.py` clipped check), pull x toward the centre until
   `clipped=no`.
-- Sign captions: `sign_overrides.py` emits the `pos` x from the matched event
-  bbox in `signs_detect` (x0/x1, 720-wide scale; multiply by PlayResX/720) —
-  the same pass that emits the timing override. The detector only covers the
-  bottom 40% band (`BAND_FRAC = 0.60`).
+- Sign captions: `sign_overrides.py` emits the `pos` x from the caption centre
+  of the matched event in `signs_detect` (`cx`, 720-wide scale; multiply by
+  PlayResX/720), in the same pass that emits the timing override. It finds the
+  two text rows of the caption and uses the centre of the Japanese row, but only
+  when both rows have the same centre. If not, it writes no x and prints
+  `x not measured`: measure x on the frame. Do not use the event bbox (x0/x1):
+  bright background moves it. The detector only covers the bottom 40% band
+  (`BAND_FRAC = 0.60`).
 - Title cards: measured with the row-block bbox method per cue and written as
   a `pos` override into each track's override JSON (both tracks).
 - `pos` override wins over `centre_cue_x` (override runs after centring).
@@ -205,10 +209,14 @@ episode. The group uses this option when it wants hardcoded title text covered
 instead (current policy, all episodes).
 
 With `--no-lift`, `retime_subs.strip_dialogue_top_alignment` runs first:
-source-authored top alignment (`\an7`/`\an8`/`\an9`, legacy `\a5`-`\a7`) on
-dialogue cues that have no `\pos`/`\move` is stripped, so the cue renders at
-the bottom. Positioned dialogue and non-dialogue styles (sign cards, credits)
-keep their placement. The log line is `reverted N dialogue cues from source
+dialogue that the source raised goes back to the bottom. A dialogue cue is raised
+when it has top alignment (`\an7`/`\an8`/`\an9`, legacy `\a5`-`\a7`) and no
+`\pos`/`\move`, or when its `\pos`/`\move` y or its MarginV puts it above 70%
+of the frame height (`RAISED_FRAC`). The function strips the alignment, the
+position and the MarginV, so a later `pos` override is the bottom of the text.
+Lower positioned dialogue, the next-episode cards and non-dialogue styles (sign
+cards, credits) keep their placement. A line that comes down can touch the white
+caption: run `sign_collisions.py --dialogue-overlap` (visual-merge rule). The log line is `reverted N dialogue cues from source
 top alignment to bottom`. Then `retime_subs.raise_dialogue_layer` runs. Every
 dialogue cue that overlaps a lower-half non-dialogue cue in time gets `Layer` =
 max overlapping other Layer + 1 (only the Layer field changes). As a result,

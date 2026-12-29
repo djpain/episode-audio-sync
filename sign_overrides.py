@@ -34,6 +34,13 @@ MIN_PIX = 300             # cluster must be at least this big (low-res pixels)
 MAX_BB_HEIGHT = 0.32      # caption block height limit, fraction of frame height
 MAX_SHIFT = 4.0           # cue->event start shift limit (seconds)
 EDGE_TOL = 0.35           # event this close to a window edge = cut by the window
+# caption_centre, in pixels of the 720x540 detector picture
+TEXT_DENSITY = (0.10, 0.08, 0.06)   # share of lit mask pixels around a text pixel
+WORD_GAP = 26             # columns joined into one piece of a text row
+ROW_GAP = 75              # pieces of one row this close belong together
+ROW_HEIGHT = (14, 60)     # height of a text row
+LINE_GAP = 34             # largest gap between the two rows of a caption
+ROWS_AGREE = 6            # the centres of the two rows must be this close
 
 
 # ---------------------------------------------------------------- pure Python
@@ -245,8 +252,9 @@ def build_overrides(cues, verdicts, min_shift=0.05, events=None, playres_x=1440.
     """Build override entries from accepted verdicts.
 
     When ``events`` is given, a pos override centres the cue on the matched
-    event's Japanese text block (centre-to-centre rule 2026-12-27): the event
-    bbox is in the 720-wide detector scale.  y is the cue's current anchor.
+    event's Japanese text (centre-to-centre rule 2026-12-27): ``cx`` of the
+    event, in the 720-wide detector scale.  An event without a measured ``cx``
+    gives no pos.  y is the cue's current anchor.
     """
     ov = []
     for v in verdicts:
@@ -258,9 +266,9 @@ def build_overrides(cues, verdicts, min_shift=0.05, events=None, playres_x=1440.
             rec = dict(style=c['style'], text=c['match_text'],
                        old_start=round(c['start'], 2),
                        start=round(v['start'], 2), end=round(v['end'], 2))
-        if events is not None:
-            e = events[v['event']]
-            x = (e['x0'] + e['x1']) / 2.0 * (playres_x / 720.0)
+        cx = events[v['event']].get('cx') if events is not None else None
+        if cx is not None:
+            x = cx * (playres_x / 720.0)
             y = _cue_y(c, style_y)
             if y is not None and abs(x - playres_x / 2.0) > deadband:
                 if rec is None:
@@ -452,6 +460,96 @@ def find_events(masks, times, fps=SAMPLE_FPS, min_dur=MIN_DUR,
     return final
 
 
+def _runs(flags, gap=0):
+    """(first, last) of each run of true values; gaps up to ``gap`` are joined."""
+    import numpy as np
+    i = np.flatnonzero(flags)
+    if not len(i):
+        return []
+    return [(int(q[0]), int(q[-1]))
+            for q in np.split(i, np.flatnonzero(np.diff(i) > gap + 1) + 1)]
+
+
+def _text_rows(mask, density):
+    """Text rows [x0, x1, y0, y1, n] in a mask: dense pixels, split by row profile.
+
+    Glyph outlines are dense.  Stars and the outlines of the picture are not.
+    """
+    import numpy as np
+    from scipy import ndimage as ndi
+    text = mask & (ndi.uniform_filter(mask.astype(np.float32), (9, 31)) > density)
+    lab, _ = ndi.label(ndi.binary_dilation(text, np.ones((1, WORD_GAP + 1), bool)))
+    pieces = []
+    for i, sl in enumerate(ndi.find_objects(lab), 1):
+        part = text[sl] & (lab[sl] == i)
+        if part.sum() < 150:
+            continue
+        rows = ndi.uniform_filter1d(part.sum(1).astype(float), 3)
+        for a, b in _runs(rows >= 0.3 * np.percentile(rows, 90)):
+            if not ROW_HEIGHT[0] <= b - a + 1 <= ROW_HEIGHT[1]:
+                continue
+            cols = part[a:b + 1].sum(0)
+            near = ndi.uniform_filter1d(cols.astype(float), 15, mode='constant')
+            lit = (near >= 0.25 * np.percentile(near[near > 0], 80)) & (cols > 0)
+            for u, v in _runs(lit, WORD_GAP):
+                n = int(cols[u:v + 1].sum())
+                if n >= 100 and v - u > b - a:
+                    pieces.append([sl[1].start + u, sl[1].start + v,
+                                   sl[0].start + a, sl[0].start + b, n])
+    # join the words of one row, the biggest piece first
+    lines = []
+    for q in sorted(pieces, key=lambda q: -q[4]):
+        for line in lines:
+            r = line[0]
+            if (min(q[3], r[3]) - max(q[2], r[2]) + 1
+                    >= 0.6 * min(q[3] - q[2] + 1, r[3] - r[2] + 1)):
+                line.append(q)
+                break
+        else:
+            lines.append([q])
+    out = []
+    for line in lines:
+        line.sort()
+        cur = line[0]
+        for q in line[1:]:
+            if q[0] - cur[1] <= ROW_GAP:
+                cur = [cur[0], max(cur[1], q[1]), min(cur[2], q[2]), max(cur[3], q[3]),
+                       cur[4] + q[4]]
+            else:
+                out.append(cur)
+                cur = q
+        out.append(cur)
+    return out
+
+
+def caption_centre(masks, times, event):
+    """x centre of the caption's Japanese row in detector pixels, or None.
+
+    Only pixels that are lit during the event and dark just before and after it
+    count.  A caption has two rows, Japanese over Latin, with one centre.  When
+    no two rows agree, the centre is not known: that needs a look at the frame.
+    """
+    import numpy as np
+    times = np.asarray(times)
+
+    def lit(t0, t1):
+        sel = (times > t0) & (times < t1)
+        return masks[sel].mean(axis=0) if sel.any() else np.zeros(masks.shape[1:])
+
+    s, e = event['start'], event['end']
+    mask = (lit(s, e) > 0.6) & (lit(s - 0.9, s - 0.1) < 0.4) & (lit(e + 0.1, e + 0.9) < 0.4)
+    best = None
+    for density in TEXT_DENSITY:
+        rows = _text_rows(mask, density)
+        for a in rows:
+            for b in rows:
+                if (0 <= b[2] - a[3] <= LINE_GAP
+                        and abs((a[0] + a[1]) - (b[0] + b[1])) / 2.0 <= ROWS_AGREE
+                        and (best is None or a[4] + b[4] > best[0])):
+                    best = (a[4] + b[4], (a[0] + a[1]) / 2.0)
+    return None if best is None else float(best[1])
+
+
 def detect_all(video, windows, cache_path=None, verbose=True):
     """Detect events for every merged window; optional JSON cache."""
     events = []
@@ -459,6 +557,8 @@ def detect_all(video, windows, cache_path=None, verbose=True):
         frames, times = _decode(video, t0, t1)
         masks = mask_frames(frames)
         evs = mark_window_edges(find_events(masks, times), [(t0, t1)])
+        for e in evs:
+            e['cx'] = caption_centre(masks, times, e)
         if verbose:
             print(f'window {t0:.1f}-{t1:.1f}: {len(evs)} events', flush=True)
         events.extend(evs)
@@ -497,6 +597,9 @@ def main():
         data = json.load(open(a.cache))
         cached = data.get('events', [])
         cw = data.get('windows', [])
+        if any('cx' not in e for e in cached):
+            print('cache has no caption centres (older version); detecting again')
+            cached, cw = [], []
         mark_window_edges(cached, cw)
         missing = [w for w in windows
                    if not any(w[0] >= x[0] - 0.05 and w[1] <= x[1] + 0.05 for x in cw)]
@@ -536,7 +639,9 @@ def main():
             print(f"  {v['status']:7} #{v['cue']:2} {cur} -> "
                   f"{fmt_time(v['start'])}-{fmt_time(v['end'])} "
                   f"({v['delta_start']:+.2f}s)  {v['text'][:40]}"
-                  + (f"  [{v['reason']}]" if v['reason'] else ''))
+                  + (f"  [{v['reason']}]" if v['reason'] else '')
+                  + ('  [x not measured: look at the frame]'
+                     if events[v['event']].get('cx') is None else ''))
 
 
 if __name__ == '__main__':

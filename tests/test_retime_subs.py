@@ -426,10 +426,10 @@ class LiftOverlapTest(unittest.TestCase):
         self.assertEqual(len(lifted), 5)
         self.assertIn(b'{\\an8}Boundary line', data)
 
-    def test_convert_lift_false_keeps_source_placement(self):
+    def test_convert_lift_false_keeps_low_dialogue_low(self):
         data, _, raised, reverted = rs.convert(self.ASS.encode(), '.ass', self.m,
                                                return_lifted=True, lift=False)
-        self.assertEqual([r['text'] for r in reverted], ['Top line'])
+        self.assertEqual([r['text'] for r in reverted], ['Placed line', 'Top line'])
         self.assertTrue(raised)
         self.assertEqual(len(raised), 7)
         self.assertIn(b',def2,,0,0,0,,Boundary line', data)
@@ -675,6 +675,12 @@ class StripTopDialogueTest(unittest.TestCase):
         'Dialogue: 0,0:00:08.00,0:00:09.00,def2,,0,0,0,,{\\alpha&H80&}Alpha fade\r\n'
         'Dialogue: 0,0:00:09.00,0:00:10.00,def2,,0,0,0,,{\\an80}Long tag\r\n'
         'Dialogue: 0,0:00:10.00,0:00:11.00,def2,,0,0,0,,{\\pos(720,200)\\an8}Pos then an8\r\n'
+        'Dialogue: 0,0:00:11.00,0:00:12.00,def2,D,0,0,779,,{\\a6\\pos(720,708.75)\\i1}Raised line\r\n'
+        'Dialogue: 0,0:00:12.00,0:00:13.00,def2,D,0,0,790,,Raised by margin\r\n'
+        'Dialogue: 0,0:00:13.00,0:00:14.00,def2,D,0,0,785,,{\\a6\\pos(720,900)}Over the name\r\n'
+        'Dialogue: 0,0:00:14.00,0:00:15.00,def2,,0,0,0,,{\\a6\\pos(720,776.25)}Three\\Nlow\\Nlines\r\n'
+        'Dialogue: 0,0:00:15.00,0:00:16.00,def2,TITLE: next,0,0,626,,{\\a6\\pos(718,650)}Next title\r\n'
+        'Dialogue: 0,0:00:16.00,0:00:17.00,def2,,0,0,0,,{\\pos(720,697.5)}Preview of the Next Episode\r\n'
     )
 
     def test_strips_top_alignment_from_unpositioned_dialogue(self):
@@ -683,18 +689,30 @@ class StripTopDialogueTest(unittest.TestCase):
         self.assertIn(',def2,,0,0,0,,{\\i1\\c&HFFFF80&}Formatted top\r\n', out)
         self.assertIn(',def2,,0,0,0,,{\\c&HFFFF80&}Legacy top\r\n', out)
         self.assertEqual([r['text'] for r in reverted],
-                         ['Top line', 'Formatted top', 'Legacy top'])
+                         ['Top line', 'Formatted top', 'Legacy top', 'Placed top',
+                          'Moving top', 'Pos then an8', 'Raised line', 'Raised by margin'])
 
-    def test_keeps_positioned_non_dialogue_and_other_tags(self):
-        out, reverted = rs.strip_dialogue_top_alignment(self.ASS)
-        self.assertIn('{\\an8\\pos(720,300)}Placed top', out)
-        self.assertIn('{\\an8\\move(720,300,720,200)}Moving top', out)
+    def test_moves_raised_positioned_dialogue_to_the_bottom(self):
+        out, _ = rs.strip_dialogue_top_alignment(self.ASS)
+        for line in (',def2,,0,0,0,,Placed top', ',def2,,0,0,0,,Moving top',
+                     ',def2,,0,0,0,,Pos then an8', ',def2,D,0,0,0,,{\\i1}Raised line',
+                     ',def2,D,0,0,0,,Raised by margin'):
+            self.assertIn(line + '\r\n', out)
+
+    def test_keeps_low_dialogue_and_title_cards(self):
+        out, _ = rs.strip_dialogue_top_alignment(self.ASS)
+        for line in (',785,,{\\a6\\pos(720,900)}Over the name',
+                     '{\\a6\\pos(720,776.25)}Three\\Nlow\\Nlines',
+                     ',626,,{\\a6\\pos(718,650)}Next title',
+                     '{\\pos(720,697.5)}Preview of the Next Episode'):
+            self.assertIn(line, out)
+
+    def test_keeps_non_dialogue_and_other_tags(self):
+        out, _ = rs.strip_dialogue_top_alignment(self.ASS)
         self.assertIn(',mactitle,,0,0,0,,{\\an8}Top card', out)
         self.assertIn('{\\a10}Legacy middle', out)
         self.assertIn('{\\alpha&H80&}Alpha fade', out)
         self.assertIn('{\\an80}Long tag', out)
-        self.assertIn('{\\pos(720,200)\\an8}Pos then an8', out)
-        self.assertEqual(len(reverted), 3)
 
     def test_idempotent(self):
         once, _ = rs.strip_dialogue_top_alignment(self.ASS)
