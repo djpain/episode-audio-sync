@@ -182,7 +182,11 @@ def main():
             results.append(dict(label=label, ok=False, reason='missing synced.flac or plan.json'))
             continue
         plan = json.loads(plan_path.read_text())
-        r = verify_label(label, synced, plan, ref_wave, ref_env, dur_limit)
+        wave, env = ref_wave, ref_env
+        if plan.get('timed_from'):      # another mix: compare with the synced track that gave the timing
+            wave = load(W / f"fix_{plan['timed_from']}" / 'synced.flac')
+            env = envelope(wave)
+        r = verify_label(label, synced, plan, wave, env, dur_limit)
         results.append(r)
         if r.get('metrics'):
             print(f"{label}: {'OK' if r['ok'] else 'FAIL'} mode={r['mode']} "

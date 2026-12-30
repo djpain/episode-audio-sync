@@ -29,6 +29,7 @@ HOP = 32                      # 2 ms at 16 kHz -> envelope rate 500 Hz
 ENV_RATE = SR / HOP
 SPLIT_STEP = 0.03             # split when residual lag jumps by > 30 ms
 MAX_SPLITS = 6
+TAIL_MARGIN = 0.02            # keep this far from the end of the source audio
 MIN_LEAD_GAP = 0.005         # below this, clamp instead of adding a sliver segment
 
 
@@ -250,7 +251,7 @@ def start_late(seg, notes):
 
     The source starts later than the segment does.  Moving only source_start
     to 0 would undo the measured correction for the whole segment, so the
-    segment starts later instead and target audio covers the short gap.
+    segment starts later instead, after a short gap.
     """
     if seg['source_start'] >= 0:
         return [seg]
@@ -262,11 +263,28 @@ def start_late(seg, notes):
                      f"{seg['source_start']:.4f} -> 0")
         return [q]
     q['target_start'] = min(a + late, b)
-    notes.append(f"seg {a:.2f}: source starts {late:.3f}s late; target audio "
-                 f"covers {a:.3f}-{q['target_start']:.3f}")
+    notes.append(f"seg {a:.2f}: source starts {late:.3f}s late; gap "
+                 f"at {a:.3f}-{q['target_start']:.3f}")
     gap = dict(kind='reference', target_start=a, target_end=q['target_start'],
                reason='source starts late')
     return [gap, q] if q['target_start'] < b else [gap]
+
+
+def end_early(segments, source_len, notes):
+    """End with a gap when the source runs out before the target does."""
+    i = max((n for n, s in enumerate(segments) if s['kind'] == 'audio'), default=None)
+    if i is None:
+        return segments
+    last = segments[i]
+    a, b = float(last['target_start']), float(last['target_end'])
+    stop = a + (source_len - TAIL_MARGIN - last['source_start']) / last['speed']
+    if stop >= b:
+        return segments
+    notes.append(f'seg {a:.2f}: source ends {b - stop:.3f}s early; gap '
+                 f'at {stop:.3f}-{b:.3f}')
+    gap = dict(kind='reference', target_start=stop, target_end=b,
+               reason='source ends early')
+    return [*segments[:i], dict(last, target_end=stop), gap, *segments[i + 1:]]
 
 
 def join_references(segments):
@@ -338,6 +356,8 @@ def main():
                 continue
             pts = sample_points(seg, x, ref, mode, dur_limit)
             new_segments.extend(refine_segment(seg, pts, notes))
+        source = load(plan['audio'])
+        new_segments = end_early(new_segments, len(source) / SR, notes)
         new_segments = join_references(new_segments)
         plan['segments'] = new_segments
         plan['source_cuts'] = derive_source_cuts(new_segments)

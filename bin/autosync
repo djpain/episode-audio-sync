@@ -15,4 +15,25 @@ if [[ ! -x $PY ]]; then
   echo "run: uv sync" >&2
   exit 2
 fi
-exec "$PY" -u "$DIR/AutoSync/autosync.py" "$@"
+# A gap in a synced track is silent. AutoSync would copy the target's own sound
+# into it, so render a copy of the plan in which every gap is a silent clip.
+args=("$@")
+for ((i = 0; i + 1 < ${#args[@]}; i++)); do
+  [[ ${args[i]} == --render-plan ]] || continue
+  args[i+1]=$("$PY" - "${args[i+1]}" <<'EOF'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1]).resolve()
+plan = json.loads(path.read_text(encoding='utf-8'))
+for s in plan['segments']:
+    if s['kind'] == 'verified_gap':
+        sys.exit(f"verified_gap at {s['target_start']:.2f} s would copy the target's sound: make it an ordinary gap")
+    if s['kind'] == 'reference':
+        s.update(kind='media', media=plan['audio'], media_stream=None)   # no stream = silence
+silent = path.with_name(path.stem + '.silent_gaps.json')
+silent.write_text(json.dumps(plan, indent=2), encoding='utf-8')
+print(silent)
+EOF
+  )
+done
+exec "$PY" -u "$DIR/AutoSync/autosync.py" ${args[@]+"${args[@]}"}

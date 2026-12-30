@@ -62,6 +62,35 @@ class RefineTest(unittest.TestCase):
 
 
 @unittest.skipIf(rp is None, f'numpy/scipy not available: {SKIP}')
+class SourceEndsEarlyTest(unittest.TestCase):
+    SEG = dict(kind='audio', target_start=10.0, target_end=30.0, source_start=11.0, speed=1.0)
+
+    def test_target_audio_covers_the_missing_end(self):
+        notes = []
+        out = rp.end_early([self.SEG], 30.5, notes)
+        self.assertEqual([s['kind'] for s in out], ['audio', 'reference'])
+        self.assertAlmostEqual(out[0]['target_end'], 29.5 - rp.TAIL_MARGIN, places=6)
+        self.assertEqual(out[0]['source_start'], 11.0)
+        self.assertEqual(out[1]['target_start'], out[0]['target_end'])
+        self.assertEqual(out[1]['target_end'], 30.0)
+        self.assertEqual(len(notes), 1)
+
+    def test_a_long_enough_source_is_unchanged(self):
+        notes = []
+        self.assertEqual(rp.end_early([self.SEG], 31.5, notes), [self.SEG])
+        self.assertEqual(notes, [])
+
+    def test_the_audio_before_a_reference_end_is_capped_too(self):
+        # AutoSync may already have added a short target tail.
+        tail = dict(kind='reference', target_start=30.0, target_end=30.5)
+        out = rp.join_references(rp.end_early([self.SEG, tail], 30.5, []))
+        self.assertEqual([s['kind'] for s in out], ['audio', 'reference'])
+        self.assertAlmostEqual(out[0]['target_end'], 29.5 - rp.TAIL_MARGIN, places=6)
+        self.assertEqual((out[1]['target_start'], out[1]['target_end']),
+                         (out[0]['target_end'], 30.5))
+
+
+@unittest.skipIf(rp is None, f'numpy/scipy not available: {SKIP}')
 class SourceStartsLateTest(unittest.TestCase):
     """A correction that needs audio from before the source file begins."""
     SEG = {'kind': 'audio', 'target_start': 0.0, 'target_end': 100.0,

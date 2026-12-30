@@ -57,5 +57,37 @@ class SyncedLengthTest(unittest.TestCase):
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
 
 
+@unittest.skipUnless(shutil.which('ffmpeg'), 'missing ffmpeg')
+class TimedFromTest(unittest.TestCase):
+    """A track timed from another one is compared with that one, not the target."""
+
+    def verify(self, late):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        work = Path(td.name)
+        target, other = (np.random.default_rng(s).uniform(-1, 1, SR * 60) for s in (1, 2))
+        write_wav(work / 'target_audio.mka', target)
+        segments = [{'kind': 'audio', 'target_start': 0.0, 'target_end': 60.0,
+                     'source_start': 0.0, 'speed': 1.0}]
+        n = int(late * SR)
+        for label, samples, extra in (('a', other, {}),
+                                      ('b', np.r_[np.zeros(n), other[:len(other) - n]], {'timed_from': 'a'})):
+            fix = work / f'fix_{label}'
+            fix.mkdir()
+            write_wav(fix / 'synced.flac', samples)
+            (fix / 'plan.json').write_text(json.dumps({'segments': segments, **extra}))
+        return subprocess.run([sys.executable, str(ROOT / 'verify_sync.py'), str(work), '--labels', 'b'],
+                              capture_output=True, text=True)
+
+    def test_same_timing_passes_although_the_target_is_another_mix(self):
+        cp = self.verify(0)
+        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+
+    def test_late_track_fails_with_the_measured_lag(self):
+        cp = self.verify(0.1)
+        self.assertEqual(cp.returncode, 1, cp.stdout + cp.stderr)
+        self.assertIn('median=100.0ms', cp.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()
