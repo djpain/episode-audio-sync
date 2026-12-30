@@ -23,6 +23,8 @@ EPS = 0.002
 # Gaps smaller than this between plan segments are refine-fit jitter, not
 # removed source material: cues may span them instead of being clipped.
 JITTER_GAP = 0.2
+MAX_BRIDGE = 2.0      # s of removed source that a cue can span
+MIN_AT_END = 0.5      # s that must be left of a cue the end of the video cuts off
 READ_MIN_DUR = 1.0        # seconds on screen
 READ_MAX_CPS = 20.0       # visible characters per second
 READ_MAX_SHRINK = 0.15    # source duration - target duration, seconds
@@ -37,6 +39,17 @@ STRIP_POS_MOVE_TAG = re.compile(r'\\(?:pos\s*\([^)]*\)|move\s*\([^)]*\))')
 STRIP_WRAP_TAG = re.compile(r'\\q[0-3]')
 # Top alignment on dialogue: numpad \an7/\an8/\an9, legacy \a5/\a6/\a7.
 STRIP_TOP_ALIGN_TAG = re.compile(r'\\(?:an[789]|a(?:5|6|7))(?!\d)')
+
+WHITE_TAG = re.compile(r'\\1?c&H(?:00)?FFFFFF&', re.I)
+
+
+def is_title_card(style, raw):
+    """A burned-in title translated in the dialogue style: white, at the top.
+
+    Dialogue raised by the source is never white, so it is not matched.
+    """
+    return (style in DIALOGUE_STYLES and bool(STRIP_TOP_ALIGN_TAG.search(raw))
+            and bool(WHITE_TAG.search(raw)))
 
 
 def parse_clock(s):
@@ -172,6 +185,8 @@ class Mapper:
         if e > segs[-1][1] + EPS:
             j = len(segs) - 1
             te = segs[j][4]
+            if te - ts < MIN_AT_END:
+                return None, 'dropped: only a flash of it is left before the end'
             et = 'clipped: end after source range'
         else:
             hits = self._hits(e)
@@ -189,9 +204,10 @@ class Mapper:
                 et = 'clipped: end in removed source'
 
         if j > i:
+            # A line is still being spoken after a small cut, so it goes on.
+            # Where more was removed, the scene is another one: end it there.
             cut = next((k for k in range(i + 1, j + 1)
-                        if segs[k][0] > segs[k - 1][1] + JITTER_GAP
-                        or self._is_declared_cut(segs[k][3])), None)
+                        if segs[k][0] > segs[k - 1][1] + MAX_BRIDGE), None)
             if cut is not None:
                 te = segs[cut - 1][4]
                 et = 'clipped: crosses source cut'
@@ -660,7 +676,7 @@ def strip_dialogue_top_alignment(text):
     caption with ``\\pos``/``\\move`` or a large MarginV.  Strip the placement
     from dialogue cues that are top-aligned without a position, or anchored
     above RAISED_FRAC of the frame height.  Lower positioned dialogue,
-    next-episode cards and non-dialogue styles keep their placement.  Returns
+    title cards and non-dialogue styles keep their placement.  Returns
     (text, reverted) with one dict per changed cue.
     """
     lines, fields, cues, _, _ = _ass_layout(text)
@@ -674,7 +690,8 @@ def strip_dialogue_top_alignment(text):
 
     def is_card(c):
         return ((ni is not None and 'title:' in c['parts'][ni].lower())
-                or 'preview of the next episode' in c['text'].lower())
+                or 'preview of the next episode' in c['text'].lower()
+                or is_title_card(c['style'], c['text']))
 
     def margin(c):
         try:

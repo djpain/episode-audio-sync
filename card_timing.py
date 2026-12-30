@@ -53,6 +53,7 @@ import numpy as np
 from scipy.ndimage import binary_dilation
 
 import title_align as ta
+from retime_subs import is_title_card
 import contact_sheet as cs
 
 THR = 175
@@ -98,15 +99,15 @@ def kind_of(c, res_y):
     nm = c['name'] or ''
     tx = c['text'].lower()
     mp = ta.POS_XY.search(c['raw'])
-    if st == 'karaoke translation op':
+    if st == 'def2' and 'TITLE' in nm:
+        return 'next'
+    if st == 'karaoke translation op' or is_title_card(c['style'], c['raw']):
         return 'title'
     if st == 'mactitle' and mp and float(mp.group(2)) < res_y / 2.0:
         return 'title'
     if 'preview of the next episode' in tx:
         return 'preview'
     if st == 'smallfont' and re.search(r'\bepisode \d+\s*$', tx):   # series title + number
-        return 'next'
-    if st == 'def2' and 'TITLE' in nm:
         return 'next'
     if st == 'smallfont' and mp and float(mp.group(2)) < res_y * 0.10:
         # sub2-only staff credit overlay ("Translation: ..."), top of the frame,

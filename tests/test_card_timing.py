@@ -178,6 +178,10 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(ct.kind_of(c(style='smallfont', text='[ Sample Song ]'), 1080),
                          'ed')
         self.assertIsNone(ct.kind_of(c(style='def2', text='dialogue'), 1080))
+        self.assertEqual(ct.kind_of(c(style='def2', text='X',
+                                      raw='{\\a6\\pos(384,209)}{\\c&HFFFFFF&}X'), 1080), 'title')
+        self.assertEqual(ct.kind_of(c(style='def2', name='TITLE: next', text='X',
+                                      raw='{\\a6\\pos(718,650)}{\\c&HFFFFFF&}X'), 1080), 'next')
 
     def test_ca_top_overlay_credits_are_not_cards(self):
         # sub2-only staff credits sit at the top of the frame (pos y ~27-58) and

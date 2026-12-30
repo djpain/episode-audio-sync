@@ -19,7 +19,8 @@ to PlayResX.  |x - PlayResX/2| <= deadband keeps the default centre.
 
 Cue selection: styles in --styles (case-insensitive, wildcards allowed; the
 default takes any series-title style but not ``mactitle``), any ``mactitle`` cue
-in the top half of the frame, plus any cue whose Name
+in the top half of the frame, a white top-aligned dialogue-style cue
+(``retime_subs.is_title_card``), plus any cue whose Name
 field contains --name (default TITLE, the next-episode cards) and any cue
 whose text contains "Preview of the Next Episode".
 """
@@ -35,6 +36,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from retime_subs import is_title_card
 from sign_overrides import style_anchor_y
 
 POS_XY = re.compile(r'\\pos\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)')
@@ -184,6 +186,7 @@ def main():
                         and float(mp.group(2)) < res_y / 2.0)
         if (any(fnmatch.fnmatchcase(c['style'].lower(), s) for s in styles)
                 or top_mactitle
+                or is_title_card(c['style'], c['raw'])
                 or (a.name and a.name.lower() in c['name'].lower())
                 or 'preview of the next episode' in c['text'].lower()
                 or (a.text and a.text.lower() in c['text'].lower())):

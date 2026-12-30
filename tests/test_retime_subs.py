@@ -45,15 +45,31 @@ class MapperTest(unittest.TestCase):
         self.assertAlmostEqual(te, 20.0 + (28.0 - 26.0) / 0.999, places=3)
         self.assertIsNone(status)
 
-    def test_cross_cut_is_clipped_at_join(self):
-        # 13.5 is in seg1; 14.5 is in the removed gap before seg2 (16.0).
+    def test_cue_goes_on_after_a_cut(self):
+        # 13.5 is in seg1, 17.0 in seg2; the 2 s between them were removed.
+        # The line is still being spoken after the cut, so it must stay.
         res, why = self.m.map_interval(13.5, 17.0)
         self.assertIsNone(why)
         ts, te, status = res
         self.assertAlmostEqual(ts, (13.5 - 4.0) / 1.001, places=3)
-        # 17.0 lands in seg2 after a source cut, so end clamps to end of seg1.
-        self.assertAlmostEqual(te, 10.0, places=3)
-        self.assertIn('cut', status)
+        self.assertAlmostEqual(te, 11.0, places=3)
+        self.assertIsNone(status)
+
+    def test_cue_that_only_flashes_at_the_end_of_the_video_is_dropped(self):
+        # The video ends where a preview begins: 0.2 s of its caption was left.
+        res, why = self.m.map_interval(35.79, 37.79)
+        self.assertIsNone(res)
+        self.assertIn('dropped', why)
+
+    def test_cue_cut_by_the_end_of_the_video_stays_when_it_can_be_seen(self):
+        res, why = self.m.map_interval(34.9, 37.9)
+        self.assertAlmostEqual(res[1], 30.0, places=3)
+        self.assertIn('after source range', res[2])
+
+    def test_cue_that_ends_in_removed_material_ends_at_the_cut(self):
+        res, why = self.m.map_interval(13.5, 15.0)
+        self.assertAlmostEqual(res[1], 10.0, places=3)
+        self.assertIn('removed', res[2])
 
     def test_tiny_plan_gap_is_not_a_cut(self):
         # refine-fit jitter leaves a few-ms gap between segments; a cue that
@@ -72,49 +88,20 @@ class MapperTest(unittest.TestCase):
         self.assertAlmostEqual(te, 10.97, places=3)
         self.assertIsNone(status)
 
-    def test_real_gap_still_clips(self):
+    def test_small_declared_cut_does_not_shorten_a_cue(self):
+        # 0.1 s of extra disc audio in the middle of a sentence once left the
+        # line on screen for 0.5 s instead of 3.8 s.
         plan = {'segments': [
             {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
              'source_start': 0.0, 'speed': 1.0},
             {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
-             'source_start': 10.5, 'speed': 1.0},
-        ]}
-        m = rs.Mapper(plan)
-        res, why = m.map_interval(9.5, 11.0)
-        ts, te, status = res
-        self.assertAlmostEqual(te, 10.0, places=3)
-        self.assertIn('cut', status)
-
-    def test_declared_small_cut_still_clips(self):
-        # A refine "Source-only skip" splice is a real cut even when the gap
-        # is below JITTER_GAP.
-        plan = {'segments': [
-            {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
-             'source_start': 0.0, 'speed': 1.0},
-            {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
-             'source_start': 10.03, 'speed': 1.0},
+             'source_start': 10.1, 'speed': 1.0},
         ],
-            'review': [{'start': 9.0, 'end': 11.0, 'splice': 10.0,
-                        'reason': 'Source-only skip; boundary in silence.'}]}
-        m = rs.Mapper(plan)
-        res, why = m.map_interval(9.5, 11.0)
-        ts, te, status = res
-        self.assertAlmostEqual(te, 10.0, places=3)
-        self.assertIn('cut', status)
-
-    def test_source_cuts_entry_marks_cut_even_if_small(self):
-        plan = {'segments': [
-            {'kind': 'audio', 'target_start': 0.0, 'target_end': 10.0,
-             'source_start': 0.0, 'speed': 1.0},
-            {'kind': 'audio', 'target_start': 10.0, 'target_end': 20.0,
-             'source_start': 10.05, 'speed': 1.0},
-        ],
-            'source_cuts': [{'target_time': 10.0, 'removed_seconds': 0.05}]}
-        m = rs.Mapper(plan)
-        res, why = m.map_interval(9.5, 11.0)
-        ts, te, status = res
-        self.assertAlmostEqual(te, 10.0, places=3)
-        self.assertIn('cut', status)
+            'source_cuts': [{'target_time': 10.0, 'removed_seconds': 0.1}]}
+        res, why = rs.Mapper(plan).map_interval(9.5, 13.3)
+        self.assertAlmostEqual(res[0], 9.5, places=3)
+        self.assertAlmostEqual(res[1], 13.2, places=3)
+        self.assertIsNone(res[2])
 
     def test_cue_in_removed_gap_is_dropped(self):
         res, why = self.m.map_interval(14.5, 15.5)
@@ -706,6 +693,22 @@ class StripTopDialogueTest(unittest.TestCase):
                      ',626,,{\\a6\\pos(718,650)}Next title',
                      '{\\pos(720,697.5)}Preview of the Next Episode'):
             self.assertIn(line, out)
+
+    def test_keeps_a_white_title_card_in_the_dialogue_style(self):
+        cards = ('{\\a6\\pos(384.75,209.25)}{\\c&HFFFFFF&}Sample Title',
+                 '{\\a6}{\\c&HFFFFFF&}Sample Title Without Position')
+        rows = ''.join('Dialogue: 0,0:22:0%d.00,0:22:0%d.50,def2,(null),0,608,207,,%s\r\n'
+                       % (i, i, c) for i, c in enumerate(cards))
+        out, reverted = rs.strip_dialogue_top_alignment(self.ASS + rows)
+        self.assertTrue(out.endswith(rows))
+        self.assertNotIn('Sample Title', [r['text'] for r in reverted])
+
+    def test_title_card_needs_white_text_at_the_top(self):
+        for raw in ('{\\a6\\c&HFFFF80&}Narration', '{\\an8}All ships, sortie.',
+                    '{\\c&HFFFFFF&}White line at the bottom',
+                    '{\\c&HFFFFFF&\\pos(720,1035)}Low sign', '{\\a6\\3c&HFFFFFF&}White outline'):
+            self.assertFalse(rs.is_title_card('def2', raw), raw)
+        self.assertFalse(rs.is_title_card('mactitle', '{\\a6}{\\c&HFFFFFF&}Sign'))
 
     def test_keeps_non_dialogue_and_other_tags(self):
         out, _ = rs.strip_dialogue_top_alignment(self.ASS)

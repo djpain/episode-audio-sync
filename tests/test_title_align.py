@@ -89,6 +89,12 @@ class TitlePositionTest(unittest.TestCase):
         self.assertEqual(self.overrides('{\\a6}Title'), [])
         self.assertEqual(self.overrides('{\\move(720,300,720,900)}Title'), [])
 
+    def test_dialogue_style_title_card_is_measured(self):
+        self.assertEqual(self.overrides('{\\a6\\pos(384,390)}{\\c&HFFFFFF&}Title', style='def2'),
+                         [[1099.5, 390.0]])
+        with self.assertRaisesRegex(SystemExit, 'no title-card cues matched'):
+            self.overrides('Ordinary line', style='def2')
+
     def test_default_styles_skip_bottom_sign_captions(self):
         with self.assertRaisesRegex(SystemExit, 'no title-card cues matched'):
             self.overrides('{\\pos(720,900)}Sign', style='mactitle')
