@@ -155,13 +155,10 @@ The script prints the flags in `work/epNNN/subs.log` and never changes timings.
 the source (plan gap, override), not by stretching the cue. A proposed longer
 `end` must not overlap the next dialogue cue.
 
-Small gaps (≤ 0.2 s) between plan segments are refine-fit jitter. The pipeline
-maps a cue that crosses one through both segments and keeps its duration.
-Bigger gaps count as a removed source cut (`clipped: crosses source cut`). A
-boundary that the plan declares as a cut also counts, even when the gap is
-small. The plan declares a cut with `source_cuts`, or with a `review` entry
-that has a `splice` and a "Source-only skip" reason. That method found a real
-cut under 0.2 s in the ep4/5 plans.
+A cue that starts before removed material and ends after it goes on after the
+join, because the line is still spoken there. It becomes shorter only by the
+time that was removed. If more than 2 s was removed (`MAX_BRIDGE`), the scene is
+another one and the cue ends at the join (`clipped: crosses source cut`).
 
 ## Sign timing (`sign_overrides.py`)
 
@@ -443,7 +440,7 @@ looks correct across the whole cue interval, including clipping.
 - Run Python scripts in the project environment: `uv run python SCRIPT`. The
   environment has `numpy`, `scipy` and `pillow`. Add the whisper extra with
   `uv sync --extra whisper`.
-- For unit tests, run `uv run python -m unittest discover -s tests`.
+- `docs/TESTS.md` describes the checks on an episode and the tests of the code.
 - Run Whisper scripts with `./bin/python-whisper SCRIPT`. It sets
   `LD_LIBRARY_PATH` for the CUDA libraries. `./verify_subs.sh` is the wrapper
   for `verify_subs.py`.

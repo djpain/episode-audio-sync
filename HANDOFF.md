@@ -1,7 +1,7 @@
 # Handoff notes for an AI continuing this workflow
 
 Read `README.md` first. It is the reference for the pipeline, the manifest and
-the options of every script. This file adds the decisions, the environments
+the options of every script. `docs/TESTS.md` describes the checks and the tests. This file adds the decisions, the environments
 and the known traps that another model needs to continue an episode without
 new analysis.
 
@@ -208,8 +208,7 @@ User preferences (seen so far, applies to every episode):
 - After a refine or verify step, the passing plan is `fix_<label>/plan.json`.
   `out_<label>/plan.json` can be the older single-refine version. Do not
   overwrite the passing plan without a reason.
-- `verify_sync.py` uses these thresholds: median |lag| <= 5 ms, p95 <= 20 ms,
-  max <= 60 ms, >= 50% reliable windows and >= 30 windows. Do not lower them.
+- Do not lower the thresholds of `verify_sync.py` (`docs/TESTS.md`).
 - A copied `subs2` with a foreign Video File header gives `NEEDS_REVIEW` before
   mux. Fix the header (`--video-file`), or the name is wrong. A `subs2`
   retimed through `subs_plan` is not checked (a raw source file keeps the
@@ -220,7 +219,26 @@ User preferences (seen so far, applies to every episode):
 - Vision models can misidentify frames (one described a space frame as an
   unrelated anime). Trust pixel and time measurements over the caption.
 
-## Current state (episodes 1-3)
+## Current state (2026-12-30)
+
+- Season 1 (26 episodes) is delivered. The operator uses one command,
+  `local/ep.sh`, which calls the scripts of this repo. Its rules, its audit and
+  the state of each episode are private (`DATA/PROJECT_RULES.md`, `local/`).
+- A gap in a synced track is silent. `bin/autosync` renders a copy of the plan in
+  which each gap is a silent clip, because AutoSync copies the target audio.
+- A second mix from the same source takes the timing of the first one
+  (`timed_from` in its plan). `verify_sync.py` then compares the two mixes.
+- `refine_plan.py` ends a track with a gap when the source runs out first.
+- `retime_subs.py`: a cue goes on after a cut of up to 2 s, also when the plan
+  declares the cut. A cue of which less than 0.5 s is left at the end of the
+  video is dropped. A white top-aligned cue in the dialogue style is a title
+  card and keeps its place.
+
+## History
+
+The newest entries are at the end. An entry can be replaced by a later one or by
+"Current state".
+
 
 - ep001 and ep002 are delivered. ep002 also had subtitle fixes (NEP retiming)
   and a piecewise plan and overrides in `local/`.
@@ -289,6 +307,7 @@ User preferences (seen so far, applies to every episode):
   cue-equal, streamhash identical to `.prev3`, 11 attachments, 1 chapter, t5
   sub1 (Revised) default.
 
+  (Replaced 2026-12-30, see "Current state".)
   `retime_subs.Mapper` now honours plan-declared source cuts (`source_cuts`, or a
   `review` entry with `splice` + "skip" reason) at any gap size (commit
   `370bee5`). The per-episode lift switch is `retime_subs.py --no-lift` or the

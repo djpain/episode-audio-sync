@@ -8,6 +8,7 @@ See `HANDOFF.md` for operator notes: environments, which stage markers to
 clear for a partial rerun, subtitle-fitting limits and current episode state.
 See `docs/SUBTITLE_RULES.md` for the subtitle rules that apply across episodes
 (override schema, sign timing, dialogue lift, burn-in text placement).
+See `docs/TESTS.md` for the checks on an episode and the tests of the code.
 
 ## How it works
 
@@ -17,7 +18,8 @@ For each episode, the script runs these stages in order:
 2. `extract`: copies the target audio stream and converts each source stream to FLAC.
 3. `sync`: runs `autosync --audio-only` against the target audio.
 4. `refine`: measures the remaining timing error against the target audio.
-   Then the script corrects the plan and renders a new FLAC file.
+   Then the script corrects the plan and renders a new FLAC file. A gap in the
+   source audio is silent; the script never copies target audio into it.
 5. `verify`: compares each synced FLAC with the target audio.
    On failure, the episode stops with `NEEDS_REVIEW`.
 6. `subs`: retimes an optional subtitle file to the target timeline. The
@@ -37,7 +39,7 @@ At the end of `extract`, `bit_depth.py` decides each track's render depth from
 original source stream is lossy (AAC, AC3, MP3, Opus, Vorbis, plain DTS).
 Decoded lossy audio has no precision below 16 bits. The script also marks a
 track 16-bit when its extract's low byte is always zero and the target audio
-is 16-bit aligned. Reference-fill sections come from the target.
+is 16-bit aligned.
 
 Marked tracks pass `--bit-depth 16` to AutoSync on their `sync` and `refine`
 renders. Those renders write a 16-bit FLAC with triangular dither instead of
@@ -127,7 +129,7 @@ episode. The columns are:
 | `out` | Output file. Leave empty for `<target folder>/Ep<ep>_merged.mkv`. |
 | `subs` | Subtitle file, or a video file with one embedded text subtitle stream. Leave empty to skip. |
 | `subs_ref` | Source that the subtitle file is timed to: `src1`, `src2` or `target`. Default: `src1`. |
-| `sync_args` | Optional extra AutoSync flags for this episode. Example: `--reference-fallback`. Leave empty to skip. |
+| `sync_args` | Optional extra AutoSync flags for this episode. Example: `--reference-fallback`, which allows gaps; a gap is rendered as silence, never as target audio. Leave empty to skip. |
 | `chapters_from` | Source whose chapters are retimed to the target timeline: `src1` or `src2`. Leave empty to keep the target chapters. |
 | `subs2` | Optional second subtitle file, already timed to the target. The script copies it unchanged. Leave empty to skip. |
 | `subs2_title` | Title of the second subtitle stream. Default: the file name. |
@@ -190,7 +192,8 @@ that is not in this repository.
 ./sync-episodes.sh --manifest episodes.tsv --only 1 --stop-after verify
 ```
 
-4. Read `work/ep001/verify.json` and `work/ep001/run.log`.
+4. Read `work/ep001/verify.json` and `work/ep001/run.log`. `docs/TESTS.md` gives
+   the limits, and says what to do when an episode stops.
 
 Other options:
 
@@ -220,12 +223,11 @@ these ways:
 - If a cue starts or ends inside removed material, the script clips the cue at
   the join.
 - If a cue is fully inside removed material, the script drops the cue.
-- The script treats gaps of 0.2 s or less between plan segments as refine-fit
-  jitter, not removed material: a cue can span them and keeps its duration.
-  Larger gaps clip (log line `clipped: crosses source cut`). The plan can also
-  declare a boundary as a cut. That is a `source_cuts` entry, or a `review`
-  entry with a `splice` and a "Source-only skip" reason. Such a boundary clips
-  regardless of the gap size.
+- If a cue starts before removed material and ends after it, the cue goes on
+  after the join, because the line is still spoken there. If more than 2 s was
+  removed, the cue ends at the join (log line `clipped: crosses source cut`).
+- If the end of the video cuts a cue off and less than 0.5 s of it is left, the
+  script drops the cue.
 - After mapping, the script calculates the reading time of each dialogue cue.
   The script flags a cue in three cases. The cue is on screen for less than
   1.0 s. The cue is faster than 20 characters per second. The cue is more
@@ -319,7 +321,7 @@ script cannot measure the centre it writes no x and prints `x not measured`: loo
 at the frame. A cache from an older version has no `cx` and is detected again.
 `title_align.py VIDEO ASS --out FILE` does the same for title cards
 (`Karaoke Translation op`, the series-title style, a `TITLE:` name, a top-half `mactitle`
-title, the preview card): it measures the row-block bbox of the burned
+title, a white top-aligned cue in the dialogue style, the preview card): it measures the row-block bbox of the burned
 Japanese block on the plain frame at the cue midpoint.
 
 Use your eye on every other row, with `contact_sheet.py` or a 0.1 s edge
@@ -440,59 +442,6 @@ removed source material snaps to the join. The first chapter starts at 0 and
 the last chapter ends at the target duration. Chapter titles stay the same.
 If `chapters_from` is empty, the script keeps the target chapters.
 
-## Check results
-
-`verify_sync.py` compares each synced FLAC with the target audio in windows
-across the episode. It skips windows near joins (0.3 s on each side). A track
-passes when all of these conditions are true:
-
-- At least 50 % of the windows have a reliable correlation, and there are at
-  least 30 such windows.
-- The median absolute lag is at most 5 ms.
-- The 95th percentile absolute lag is at most 20 ms.
-- The largest absolute lag is at most 60 ms.
-
-On failure, the script prints `NEEDS_REVIEW` and does not mux. The details are
-in `work/epNNN/verify.json` and `work/epNNN/fix_*/refine.txt`.
-
-### Subtitle timing check (optional)
-
-`verify_subs.py` (run through `verify_subs.sh`) transcribes the episode audio
-with a local Whisper model and reports how dialogue cue starts line up with
-speech onsets. By itself it is a report. With `--gate` it exits 1 when the
-dialogue is offset, drifts or jumps against the speech. `sync-episodes.sh` runs
-that on each ASS/SSA track before the mux. A track that fails, or that cannot be
-checked (no whisper extra and no cached `whisper.json`), gives `NEEDS_REVIEW`.
-
-Set up the whisper extra once. It downloads the Whisper model to the Hugging
-Face cache:
-
-```
-uv sync --extra whisper
-```
-
-Run:
-
-```
-./verify_subs.sh --audio work/ep002/fix_src2_dts_2ch/synced.flac \
-  --subs work/ep002/subtitles.ass --style def2 \
-  --cache work/ep002/whisper.json --exclude 1242.278-1333.778 \
-  --sections "PartA:0-605.728,PartB:605.728-1242.278,NEP:1333.778-1353.686" \
-  --report work/ep002/subtitle_verify_ca.json
-```
-
-The script caches the transcript with the audio SHA-256 and model name. The
-script matches a cue start to the nearest utterance onset within 1.5 s. The
-onset is a word start after at least 0.3 s of silence, or a VAD segment
-start. Offset = cue start - onset:
-negative means the cue starts before the speech. The report also lists
-unmatched cues and Whisper speech of 1 s or longer with no cue.
-
-Read the numbers against a known-good episode rather than as a pass/fail test.
-For example, the accepted ep1 sub2 subtitles give median +180 ms and
-p90 |offset| 510 ms. Word timestamps are about ±100-200 ms and English/Japanese
-line breaks differ, so outliers of a few hundred ms are normal.
-
 ### Proposing a subtitle plan (fit_subs.py)
 
 `fit_subs.py` fits the original subtitle cue starts to speech onsets in the
@@ -601,15 +550,9 @@ song occurs at a different timeline offset than the reference episode, raise
 `--max-shift` so `lag_at` can find it (ep005 was about +90 s from ep002 and
 needed `--max-shift 120`).
 
-If the `sync` stage fails, read `work/epNNN/out_*.log`. AutoSync blocks export
-in some cases:
+## Tests and checks
 
-- A source section has no usable audio at the edges. AutoSync reports
-  "reference fallback needed".
-- There is an unresolved cut or a backward source join (replay risk).
-
-Do not lower the check thresholds. Review the reported intervals and correct
-the source files or the plan.
+See `docs/TESTS.md`.
 
 ## Known limits
 
@@ -629,89 +572,6 @@ the source files or the plan.
 - Font matching uses the fontconfig family name. A family with a style that is
   not in the folder still gets the faces that are there. The player can make a
   synthetic bold or italic.
-
-## Tests
-
-Run the unit tests with the project Python:
-
-```
-uv run python -m unittest discover -s tests -v
-```
-
-The dev dependency group also has `pytest`, which runs the same tests:
-
-```
-.venv/bin/python -m pytest tests -q
-```
-
-223 unit tests pass (2026-12-28):
-
-- 6 tests for the uv environment (`test_env.py`): `sync-episodes.sh` uses
-  the project Python and the repo autosync wrapper, the environment variables
-  still override them, `bin/autosync` runs with the project Python and reports
-  a missing checkout, `bin/python-whisper` adds the CUDA library folders
-  without empty path entries, and `pyproject.toml` declares the base packages
-  and the whisper extra.
-- 55 tests for `retime_subs.py`: mapping inside a segment, speed, contiguous
-  joins, cuts, dropped cues, clamping, tiny plan-gap jitter vs real cut vs
-  declared cut, `--no-lift` (the script raises the dialogue Layer above
-  overlapping bottom text), SRT numbering/renumbering, ASS preservation,
-  `Video File:` header rewrite, overrides (timing, `pos`, `nowrap`, BOM/CRLF,
-  repeatable CLI), bottom-text top lift (any overlap, positioned lower-half
-  dialogue repositioned, top-half untouched, SRT skip), reading-time flags and
-  small/large source overlaps.
-- 7 tests for `refine_plan.py`: constant lag, speed drift and step split.
-- 9 tests for `retime_chapters.py` and `Mapper.map_point`: point mapping,
-  clamping at both ends, snapping in removed material, chapter ends and
-  ffmetadata output.
-- 9 tests for `resolve_fonts.py`: ASS style and `\fn` families in order, plain
-  text subtitles, folder order, copying every face of a family, the unresolved
-  family error, the unchanged list when no font is missing, and italic-face
-  detection/copying.
-- 4 tests for `bit_depth.py`: 16-bit vs 24-bit detection (including a 24-bit
-  container whose samples are only 16-bit aligned), a lossy AAC source that
-  stays 16 despite a full-precision extract, a 24-bit target forcing 24-bit,
-  and an undecodable file failing.
-- 25 tests for `sign_overrides.py`: cue parsing, cue windows and merge
-  intervals, event matching/skip, fade/shared flags, min-shift skipping,
-  apply-check round trip and mask edge cases.
-- 30 tests for `sign_collisions.py`: row banding, sample times, collision
-  stats (lower half only), edge-clipping flags, cue picking/ambiguity,
-  position rewrite incl. CRLF line endings, PlayResX parsing, and the
-  `--dialogue-overlap` scan (mask dilation, occlusion, pair/time helpers,
-  alpha hiding).
-- 5 tests for `contact_sheet.py`: window time stepping, edge-review time
-  pairs, and argument validation.
-- 16 tests for `sync-episodes.sh` (`test_pipeline_subs.py`): final rename failure, `--only`
-  matching, and the `subs` stage: legacy 16-column
-  copy, plan+overrides retime on both tracks, overrides without a plan,
-  missing plan/override failure and no partial output, and marker
-  invalidation when an input file changes.
-- 12 tests for `fit_subs.py`: cue parsing, robust linear fit, plan/mapper agreement,
-  chapter-shift detection, Whisper onset filtering, baseline shift and
-  `--chapters` range parsing.
-- 6 tests for `song_overrides.py`: lag fit and minimum points, time mapping,
-  override pairing and count/text mismatch errors.
-- 27 tests for `card_timing.py`: edges, fades and flags, card kinds and grouping,
-  override lookup and loading.
-- 7 tests for `title_align.py`: text blocks, scaling and the kept y anchor.
-- 3 tests for `verify_sync.py`: a synced track that ends early fails.
-- 1 test for `visual_check.py`: a review clip shows the cues of its own time.
-- 11 tests for `verify_subs.py`: cue filtering, utterance onsets (gaps, pauses,
-  segment starts), match/summary, uncovered speech and cache reuse.
-
-`tests/make_smoke_slice.sh` builds short slices from three files for a smoke
-test. On the test slice, all stages passed. The output had 6 streams: 1 video
-stream, 4 audio streams and 1 subtitle stream. The measured lag was:
-
-| Track | Median | 95th percentile | Maximum |
-|---|---|---|---|
-| Source 1 | 3.06 ms | 7.0 ms | 9.12 ms |
-| Source 2 DTS 2.0 | 2.0 ms | 6.5 ms | 10.0 ms |
-| Source 2 TrueHD 5.1 | 2.0 ms | 6.0 ms | 8.0 ms |
-
-The smoke test used a synthetic subtitle file. It kept 3 cues, dropped 1 cue
-inside a removed section and clipped 1 cue at a join.
 
 ## License
 
