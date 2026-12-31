@@ -17,7 +17,8 @@
 # Optional columns after chapters_from:
 #   subs2 <TAB> subs2_title <TAB> audio_order <TAB> audio_titles <TAB> cover_from <TAB> font_dirs <TAB> subs_title
 # Optional trailing columns:
-#   subs_plan <TAB> subs_overrides <TAB> subs2_overrides
+#   subs_plan <TAB> subs_overrides <TAB> subs2_overrides <TAB> subs_lift
+#   <TAB> dialogue_styles <TAB> caption_styles
 # subs_plan is the plan JSON used to retime the subtitle source files (subs
 # and subs2) instead of copying them. subs_overrides and subs2_overrides are
 # colon lists of retime_subs.py --overrides JSON files. Setting subs_plan or
@@ -41,6 +42,7 @@
 # Stages per episode (markers .<stage>.done in the work dir):
 #   probe -> extract -> sync -> refine -> verify -> subs -> chapters -> mux
 # A failed verify marks the episode NEEDS_REVIEW and skips subs, chapters and mux.
+# sync-episodes.sh [options] audit EP [MKV] runs audit.py on a finished file.
 # Before the mux, verify_subs.py --gate compares the dialogue of each ASS/SSA track
 # with the speech (needs the whisper extra, or a cached whisper.json). A track that
 # fails, or cannot be checked, also gives NEEDS_REVIEW and no mux.
@@ -67,6 +69,26 @@ fi
 
 while (($#)); do
   case "$1" in
+    audit)
+      shift
+      local_audit_pos=() ; extra=()
+      while (($#)); do
+        case "$1" in
+          --manifest) MANIFEST=$2; shift 2 ;;
+          --work) WORK=$2; shift 2 ;;
+          --known) extra+=(--known "$2"); shift 2 ;;
+          --language|--device|--compute-type) extra+=("$1" "$2"); shift 2 ;;
+          -h|--help) usage; exit 0 ;;
+          --*) echo "unknown option: $1" >&2; exit 2 ;;
+          *) local_audit_pos+=("$1"); shift ;;
+        esac
+      done
+      (( ${#local_audit_pos[@]} >= 1 )) || { echo "usage: sync-episodes.sh audit EP [MKV] [--manifest FILE] [--work DIR]" >&2; exit 2; }
+      [[ $MANIFEST == /* ]] || MANIFEST="$PWD/$MANIFEST"
+      [[ -f $MANIFEST ]] || { echo "manifest not found: $MANIFEST" >&2; exit 2; }
+      [[ -x $PY ]] || { echo "missing project python: $PY (run: uv sync)" >&2; exit 2; }
+      exec "$PY" "$ROOT/audit.py" --manifest "$MANIFEST" --work "$WORK" "${extra[@]}" "${local_audit_pos[@]}"
+      ;;
     --manifest) MANIFEST=$2; shift 2 ;;
     --work) WORK=$2; shift 2 ;;
     --only) ONLY=$2; shift 2 ;;
@@ -136,6 +158,7 @@ run_episode() {
   local ep=$1 target=$2 src1=$3 src2=$4 out=$5 subs=$6 subs_ref=$7 sync_args=${8:-} chapters_from=${9:-}
   local subs2=${10:-} subs2_title=${11:-} audio_order=${12:-} audio_titles=${13:-} cover_from=${14:-} font_dirs=${15:-} subs_title=${16:-}
   local subs_plan=${17:-} subs_overrides=${18:-} subs2_overrides=${19:-} subs_lift=${20:-}
+  local dialogue_styles=${21:-} caption_styles=${22:-}
   local -a extra=()
   [[ -n $sync_args ]] && read -r -a extra <<< "$sync_args"
   DIR="$WORK/ep$ep"
@@ -163,6 +186,8 @@ run_episode() {
     [[ -n $subs_overrides ]] && echo "      subs_overrides=$subs_overrides"
     [[ -n $subs2_overrides ]] && echo "      subs2_overrides=$subs2_overrides"
     [[ $subs_lift == 0 ]] && echo "      subs_lift=0 (lift disabled)"
+    [[ -n $dialogue_styles ]] && echo "      dialogue_styles=$dialogue_styles"
+    [[ -n $caption_styles ]] && echo "      caption_styles=$caption_styles"
     [[ -n $src1 ]] && "$PY" "$ROOT/pick_streams.py" src1 "$src1" | sed 's/^/      stream: /'
     [[ -n $src2 ]] && "$PY" "$ROOT/pick_streams.py" src2 "$src2" | sed 's/^/      stream: /'
     local done_list=""
@@ -486,7 +511,9 @@ run_episode() {
     for sfile in "$DIR"/subtitles.ass "$DIR"/subtitles.ssa "$DIR"/subtitles2.ass "$DIR"/subtitles2.ssa; do
       [[ -f $sfile ]] || continue
       if ! "${wpy[@]}" "$ROOT/verify_subs.py" --gate --audio "$DIR/target_audio.mka" \
-          --subs "$sfile" --style def2 --cache "$DIR/whisper.json" >> "$DIR/speech_check.log" 2>&1; then
+          --subs "$sfile" --style "${dialogue_styles:-def2}" --cache "$DIR/whisper.json" \
+          --language "${WHISPER_LANGUAGE:-ja}" --device "${WHISPER_DEVICE:-cuda}" \
+          --compute-type "${WHISPER_COMPUTE:-float16}" >> "$DIR/speech_check.log" 2>&1; then
         logline "dialogue does not follow the speech, or could not be checked: see $DIR/speech_check.log"
         echo "$out" > "$DIR/needs_review"
         echo "ep$ep: NEEDS_REVIEW ($DIR/speech_check.log)"
@@ -499,6 +526,7 @@ run_episode() {
     local -A IDX=()
     local j
     for ((j = 0; j < ${#LABELS[@]}; j++)); do IDX[${LABELS[$j]}]=$((j + 1)); done
+    local -a mm=()       # what the mux writes: type, label, title, default per stream
 
     # Output audio order: tokens are target, a label, or a label prefix.
     local -a aorder=()
@@ -624,6 +652,7 @@ run_episode() {
       fi
       cmd+=(-metadata:s:a:$oa title="$atitle" -metadata:s:a:$oa language="$alang")
       if (( oa == 0 )); then cmd+=(-disposition:a:$oa default); else cmd+=(-disposition:a:$oa 0); fi
+      mm+=("audio"$'\t'"$tok"$'\t'"$atitle"$'\t'"$(( oa == 0 ? 1 : 0 ))")
       oa=$((oa + 1))
     done
 
@@ -637,6 +666,7 @@ run_episode() {
       cmd+=(-metadata:s:s:$so language="${s_lang:-eng}"
             -metadata:s:s:$so title="${s_title:-$(basename -- "$subs")}")
       if (( so == 0 )); then cmd+=(-disposition:s:$so default); else cmd+=(-disposition:s:$so 0); fi
+      mm+=("subtitle"$'\t'"subs"$'\t'"${s_title:-$(basename -- "$subs")}"$'\t'"$(( so == 0 ? 1 : 0 ))")
       so=$((so + 1))
     fi
     if [[ -n $subs2_file ]]; then
@@ -647,6 +677,7 @@ run_episode() {
       cmd+=(-metadata:s:s:$so language="${s_lang:-eng}"
             -metadata:s:s:$so title="${s_title:-$(basename -- "$subs2")}")
       if (( so == 0 )); then cmd+=(-disposition:s:$so default); else cmd+=(-disposition:s:$so 0); fi
+      mm+=("subtitle"$'\t'"subs2"$'\t'"${s_title:-$(basename -- "$subs2")}"$'\t'"$(( so == 0 ? 1 : 0 ))")
       so=$((so + 1))
     fi
 
@@ -683,6 +714,19 @@ run_episode() {
       nfont=$((nfont + 1))
     fi
 
+    # What the mux means to write; audit.py checks the finished file against it.
+    if ! "$PY" - "$DIR/mux.json" "${chapters_from:-target}" "${mm[@]}" <<'PY'
+import json, sys
+out, chapters, entries = sys.argv[1], sys.argv[2], sys.argv[3:]
+streams = [{"type": "video"}]
+for e in entries:
+    kind, label, title, default = e.split('\t', 3)
+    streams.append({"type": kind, "label": label, "title": title, "default": default == '1'})
+json.dump({"streams": streams, "chapters": {"from": chapters}}, open(out, 'w'), ensure_ascii=False)
+PY
+    then
+      logline "cannot write mux.json"; return 2
+    fi
     cmd+=("$part")
     if ! "${cmd[@]}" >> "$log" 2>&1; then
       rm -f "$part"
@@ -725,7 +769,7 @@ for raw in open(sys.argv[1], encoding='utf-8-sig'):
     line = raw.rstrip('\r\n')
     if not line.strip():
         continue
-    cols = (line.split('\t') + [''] * 20)[:20]
+    cols = (line.split('\t') + [''] * 22)[:22]
     out = '\x1f'.join(c.strip() for c in cols) + '\n'
     sys.stdout.buffer.write(out.encode('utf-8'))
 PY
@@ -737,7 +781,7 @@ failed_eps=()
 for row in "${ROWS[@]}"; do
   IFS=$'\x1f' read -r ep target src1 src2 out subs subs_ref sync_args chapters_from \
     subs2 subs2_title audio_order audio_titles cover_from font_dirs subs_title \
-    subs_plan subs_overrides subs2_overrides subs_lift <<< "$row"
+    subs_plan subs_overrides subs2_overrides subs_lift dialogue_styles caption_styles <<< "$row"
   [[ -z ${ep:-} || $ep == ep || $ep == \#* ]] && continue
   ep=$(norm_ep "$ep")
   if [[ -n $ONLY && -z ${WANT[$ep]:-} ]]; then continue; fi
@@ -752,7 +796,8 @@ for row in "${ROWS[@]}"; do
   run_episode "$(printf '%03d' "$ep")" "$target" "$src1" "$src2" "$out" "$subs" \
     "${subs_ref:-}" "${sync_args:-}" "${chapters_from:-}" "${subs2:-}" "${subs2_title:-}" \
     "${audio_order:-}" "${audio_titles:-}" "${cover_from:-}" "${font_dirs:-}" "${subs_title:-}" \
-    "${subs_plan:-}" "${subs_overrides:-}" "${subs2_overrides:-}" "${subs_lift:-}"
+    "${subs_plan:-}" "${subs_overrides:-}" "${subs2_overrides:-}" "${subs_lift:-}" \
+    "${dialogue_styles:-}" "${caption_styles:-}"
   rc=$?
   set -e
   case $rc in

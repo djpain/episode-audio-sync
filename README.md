@@ -142,8 +142,10 @@ episode. The columns are:
 | `subs_overrides` | Optional colon list of `retime_subs.py --overrides` JSON files for `subs`. Needs `subs_plan` unless `subs_ref` is not `target`. |
 | `subs2_overrides` | Optional colon list of `retime_subs.py --overrides` JSON files for `subs2`. Needs `subs_plan`. With `subs2_overrides` set, `subs2` is retimed instead of copied. |
 | `subs_lift` | Optional `0` to skip the bottom-text dialogue lift for this episode (`retime_subs.py --no-lift`). Empty or `1` keeps the lift. |
+| `dialogue_styles` | Optional comma/space list of ASS style names that are dialogue: the speech check and `audit.py` use it, and `audit.py` checks for lines the source file had on screen longer and repeated lines in it. Default `def2`. |
+| `caption_styles` | Optional comma/space list of ASS style names that are captions or cards (edge check). Default: every style that is not a `dialogue` style. |
 
-The trailing columns are optional (a 20th `subs_lift` column exists too). An
+The trailing columns are optional (a 22nd `caption_styles` column exists too). An
 old manifest with nine columns still works. Relative paths are relative to the
 manifest folder. The script uses Python to parse the manifest, so empty
 columns stay empty.
@@ -202,6 +204,47 @@ Other options:
 - `--only 18,21`: run only these episodes.
 - `--force`: remove stage markers and generated audio and plans before a run.
 - `--help`: show the usage text.
+
+## Audit
+
+`audit.py` runs every check on one finished file and changes nothing. `sync-episodes.sh audit EP` does the same from the command line; the mux stage writes `work/epNNN/mux.json` (the streams, titles and chapters it meant to write) and the audit compares the finished file with that record, with the target and with the manifest row.
+
+```
+./sync-episodes.sh --manifest episodes.tsv audit 1
+uv run python audit.py --manifest episodes.tsv --work work EP OUT.mkv
+```
+
+Results, one line per check:
+
+- `ok`: the check passed.
+- `FAIL`: a fault. Exit code 1.
+- `LOOK`: worth a look or an ear, not a fault by itself.
+- `known`: accepted on purpose. One line per finding in `--known FILE`: episode, part of the message, reason.
+- `skip`: a check could not run because an input or tool is missing. Never counted as passed: `INCOMPLETE`, exit code 2.
+
+The sync checks need the work folder (`fix_<label>/synced.flac`, `fix_<label>/plan.json`); without them they are `skip`, not `ok`. The checks are listed in `docs/TESTS.md`.
+
+### Speech check and Whisper
+
+The speech check (`verify_subs.py --gate`) needs a transcript. Two ways to get one:
+
+- Install the extra once: `uv sync --extra whisper` (adds `faster-whisper` and, on Linux x86_64, the NVIDIA CUDA libraries). Run through `./bin/python-whisper SCRIPT ...` if the CUDA path is needed, or through the project Python directly.
+- Or reuse an existing cache file `work/epNNN/whisper.json`; no Whisper install is needed then (the project Python is enough).
+
+There is no separate command to make the cache. The first gate run for an episode transcribes `work/epNNN/target_audio.mka` and writes `work/epNNN/whisper.json`; later runs reuse it. The cache holds the audio SHA-256 and the model name, so a rebuilt audio track or a different `--model` transcribes again by itself. To fill the cache before a long run, run the gate once on a subtitle file, or:
+
+```
+./bin/python-whisper -c "import sys, verify_subs as v; v.load_or_transcribe(sys.argv[1], sys.argv[2], 'large-v3', language='ja')" work/ep001/target_audio.mka work/ep001/whisper.json
+```
+
+Options of the gate (and of `audit.py`, which passes them on):
+
+- `--language` (default `ja`): the spoken language of the transcript.
+- `--model` (default `large-v3`), `--device` (`cuda` or `cpu`, default `cuda`), `--compute-type` (default `float16`; for CPU use e.g. `int8` or `float32`).
+- `sync-episodes.sh` reads `WHISPER_LANGUAGE`, `WHISPER_DEVICE` and `WHISPER_COMPUTE` for its gate run.
+- CPU-only machines work with `--device cpu`, slower. A large model download is a few GB and a full episode takes minutes on CPU; measure on your own machine.
+
+If neither the extra nor a cache is present, the audit prints `skip` with this remedy and the run ends `INCOMPLETE`.
 
 ## Subtitles
 

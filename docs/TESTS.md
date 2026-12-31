@@ -53,8 +53,10 @@ Run:
   --report work/ep002/subtitle_verify_sub2.json
 ```
 
-The script caches the transcript with the audio SHA-256 and model name. The
-script matches a cue start to the nearest utterance onset within 1.5 s. The
+The script caches the transcript with the audio SHA-256 and model name, so a
+rebuilt audio track or another `--model` transcribes again by itself.
+`--language` sets the spoken language (default `ja`). `--device cpu` with
+`--compute-type int8` works without an NVIDIA GPU, slower. The script matches a cue start to the nearest utterance onset within 1.5 s. The
 onset is a word start after at least 0.3 s of silence, or a VAD segment
 start. Offset = cue start - onset:
 negative means the cue starts before the speech. The report also lists
@@ -64,6 +66,39 @@ Read the numbers against a known-good episode rather than as a pass/fail test.
 For example, the accepted ep1 sub2 subtitles give median +180 ms and
 p90 |offset| 510 ms. Word timestamps are about ±100-200 ms and English/Japanese
 line breaks differ, so outliers of a few hundred ms are normal.
+
+### Every check on the finished file (`audit.py`)
+
+`audit.py` (and `sync-episodes.sh audit EP`) runs every check on the finished
+file and changes nothing. It compares the file with the target, the manifest
+row and `work/epNNN/mux.json` (the streams, titles and chapters the mux stage
+meant to write). The mux stage writes `mux.json` before it runs, so a wrong
+output fails.
+
+| Check | Fails when |
+|---|---|
+| tracks, names, order and defaults | different from `mux.json`, or a stream's codec differs from what was copied |
+| chapters | the count differs from the target (chapters from target), or none (chapters from a source) |
+| fonts attached | a font that a cue's style or `\fn` names is not attached |
+| plays without errors | any decode error |
+| picture is the target file | the video stream differs from the target's (md5) |
+| target sound is the target file | the output audio track labelled `target` differs from the target's first audio stream (pcm md5) |
+| in sync | more than 25 ms off for 2 s or longer; a track with `timed_from` is compared with that track by waveform |
+| LOOK against the capture | more than 30 ms off for 1.5 s or longer |
+| has no missed cut | the track fits better 0.1-6 s away, or a weak match is steadily better 0.06-1.5 s away |
+| has silent gaps | the target's own sound is in the track (only the target track itself may contain it) |
+| loses no sound at a cut | near a cut, a source track is silent for 0.25 s or more while the other tracks have sound |
+| repeats no sound | a join plays a piece twice, loud enough to hear |
+| lines stay as long as in the source | a dialogue line is on screen less than 62 % of its source time and lost more than 0.6 s |
+| follows the speech | the gate exits 1 (`verify_subs.py --gate`, needs the transcript) |
+| has no touching text | dialogue touches a caption (`sign_collisions.py --dialogue-overlap`) |
+| captions are inside the picture | a `caption_styles` cue (default: every non-dialogue style) touches the frame edge |
+| other | a line twice, never shown, after the end, only flashing at the end, or naming the wrong next episode |
+
+Each line is `ok`, `FAIL` (exit 1), `LOOK`, `known` (matched by `--known FILE`)
+or `skip` (a needed input or tool is missing: no `mux.json`, no
+`fix_<label>/plan.json`, no target file, no whisper transcript). A `skip` is
+never a pass: the audit ends `INCOMPLETE`, exit 2.
 
 ### If the `sync` stage stops
 
@@ -99,7 +134,7 @@ uv run python -m unittest discover -s tests
 .venv/bin/python -m pytest tests -q
 ```
 
-273 tests pass (2026-12-30).
+292 tests pass (2026-12-31).
 
 | File in `tests/` | Covers |
 |---|---|
@@ -121,6 +156,7 @@ uv run python -m unittest discover -s tests
 | `test_title_align.py` | text blocks, scaling, kept y anchor, title cards in the dialogue style |
 | `test_caption_vlm_check.py` | model replies, position and time verdicts, unreadable captions |
 | `test_contact_sheet.py`, `test_visual_check.py` | sheet times and clip contents |
+| `test_audit.py` | manifest reading, shortened lines, repeated lines and next-episode numbers, `known` does not hide another fault, a missing `mux.json` or plan is `skip` not a pass, expected layout from `mux.json`, `--language` on the gate |
 
 ### When you change the code
 

@@ -225,10 +225,13 @@ def load_or_transcribe(audio_path, cache_path, model_name, device='cuda',
             cache = json.loads(cache_path.read_text())
         except Exception:
             cache = None
-    if cache and cache.get('audio_sha256') == digest and cache.get('model') == model_name:
+    requested = cache.get('language_requested', cache.get('language')) if cache else None
+    if (cache and cache.get('audio_sha256') == digest and cache.get('model') == model_name
+            and (requested is None or requested == language)):
         return cache, digest
     cache = transcribe(audio, model_name, language=language, device=device,
                        compute_type=compute_type)
+    cache['language_requested'] = language
     cache['audio'] = str(audio)
     cache['audio_sha256'] = digest
     cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -246,6 +249,7 @@ def main():
     ap.add_argument('--cache', required=True, help='whisper transcript cache json')
     ap.add_argument('--report', default=None, help='write the report json here (default: stdout)')
     ap.add_argument('--model', default='large-v3')
+    ap.add_argument('--language', default='ja', help='spoken language (default ja)')
     ap.add_argument('--device', default='cuda')
     ap.add_argument('--compute-type', default='float16')
     ap.add_argument('--gap', type=float, default=0.3)
@@ -279,7 +283,8 @@ def main():
     audio = Path(a.audio)
     cache_path = Path(a.cache)
     cache, digest = load_or_transcribe(audio, cache_path, a.model,
-                                       device=a.device, compute_type=a.compute_type)
+                                       device=a.device, compute_type=a.compute_type,
+                                       language=a.language)
 
     segments = cache['segments']
     cues = parse_cues(a.subs, a.style.split(','), exclude)

@@ -33,7 +33,9 @@ commit message.
 - `verify_subs.sh` is report-only QA; `sync-episodes.sh` runs `verify_subs.py
   --gate` before the mux and stops a mistimed track. The transcript
   cache is at `work/epNNN/whisper.json`. `fit_subs.py --whisper-cache` reuses
-  that cache.
+  that cache. `sync-episodes.sh` passes `WHISPER_LANGUAGE` (default `ja`),
+  `WHISPER_DEVICE` (default `cuda`) and `WHISPER_COMPUTE` (default `float16`)
+  to the gate; `verify_subs.py` also takes `--language`.
 - `visual_check.py OUT.mkv OUTDIR [--subs 0,1] [--clips]` makes contact sheets,
   waveform strips and review clips (it needs Pillow, which is in `.venv`).
 - The old environments are removed: `.venv-whisper/`, the
@@ -43,8 +45,8 @@ commit message.
 
 ## Manifest and stages
 
-20 tab-separated columns:
-`ep  target  src1  src2  out  subs  subs_ref  sync_args  chapters_from  subs2  subs2_title  audio_order  audio_titles  cover_from  font_dirs  subs_title  subs_plan  subs_overrides  subs2_overrides  subs_lift`
+22 tab-separated columns:
+`ep  target  src1  src2  out  subs  subs_ref  sync_args  chapters_from  subs2  subs2_title  audio_order  audio_titles  cover_from  font_dirs  subs_title  subs_plan  subs_overrides  subs2_overrides  subs_lift  dialogue_styles  caption_styles`
 (`local/ep003.tsv` is the current worked example.) The last three columns are
 optional. `subs_plan` retimes `subs` and `subs2` from raw source ASS files
 through that plan. `subs_overrides` and `subs2_overrides` are colon lists of
