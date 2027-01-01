@@ -52,6 +52,7 @@ TOLERANCE = 20              # px: larger distances from the text centre are flag
 EDGE = 0.2                  # s: how far from a cue edge the timing reads are
 SAME = 0.6                  # similarity for "the same caption text"
 WORKERS = 4
+TIMEOUT = 300               # s: a server that loads the model on demand can need 100
 
 JAPANESE = re.compile('[\u3040-\u30ff\u3400-\u9fff]')
 # The model likes to answer "no text" for text that is easy to read, so the reply must
@@ -87,12 +88,15 @@ class Model:
             raise ValueError(f'{path} needs a "URL:" line and an "API key:" line')
         self.base, self.key = url[1].rstrip('./').removesuffix('/v1'), key[1]
         self.name = self._call('/v1/models')['data'][0]['id']
+        # Loads the model if the server has not done so, and stops the run when the server
+        # rejects the request; later, a rejected request only marks its cue unread.
+        self(Image.new('RGB', (64, 64)))
 
     def _call(self, path, body=None):
         req = urllib.request.Request(
             self.base + path, data=None if body is None else json.dumps(body).encode(),
             headers={'Authorization': 'Bearer ' + self.key, 'Content-Type': 'application/json'})
-        with urllib.request.urlopen(req, timeout=120) as r:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return json.loads(r.read())
 
     def __call__(self, im):
@@ -125,7 +129,7 @@ def read(ask, im, x0, x1, band, scale=1):
             for q in caption_lines(ask(crop))]
 
 
-def find_end(ask, im, seed, side, band):
+def find_end(ask, im, seed, side, band, japanese):
     """x of the caption's left (side -1) or right (+1) end, or None."""
     seen = []
     for i in range(len(OFFSETS) + 2):       # two extra reads to walk to a missed end
@@ -133,6 +137,9 @@ def find_end(ask, im, seed, side, band):
         a = round(seed - (off if side < 0 else 1 - off) * WINDOW)
         lines = read(ask, im, a, a + WINDOW, band, scale=2)
         if not lines:
+            continue
+        if japanese and not any(JAPANESE.search(q['text']) for q in lines):
+            seed = a + WINDOW if side < 0 else a    # only a longer line in another script
             continue
         x = min(q['x0'] for q in lines) if side < 0 else max(q['x1'] for q in lines)
         if (x - a if side < 0 else a + WINDOW - x) < BORDER and 0 < x < W:
@@ -150,8 +157,9 @@ def measure(ask, im, band=BAND):
     lines = read(ask, im, 0, W, band)
     if not lines:
         return None
-    x0 = find_end(ask, im, min(q['x0'] for q in lines), -1, band)
-    x1 = find_end(ask, im, max(q['x1'] for q in lines), +1, band)
+    japanese = any(JAPANESE.search(q['text']) for q in lines)
+    x0 = find_end(ask, im, min(q['x0'] for q in lines), -1, band, japanese)
+    x1 = find_end(ask, im, max(q['x1'] for q in lines), +1, band, japanese)
     if x0 is None or x1 is None or x1 <= x0:
         return None
     return dict(x0=x0, x1=x1, text=' '.join(q['text'] for q in lines))

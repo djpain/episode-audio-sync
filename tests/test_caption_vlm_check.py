@@ -1,7 +1,12 @@
 """Tests for caption_vlm_check.py.  A fake reader stands in for the model."""
+import io
+import json
 import sys
+import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -55,6 +60,18 @@ class MeasureTest(unittest.TestCase):
         only_first = [dict(bbox_2d=[540, 30, 776, 220], text='見本')]    # misses line 2
         im = picture((778, 1118, 700, 760), (585, 1310, 790, 850))
         self.assertAlmostEqual(self.centre(im, reader(first=only_first)), 947.5, delta=2)
+
+    def test_a_wider_line_in_another_script_does_not_move_the_ends(self):
+        boxes = reader()
+
+        def ask(im):
+            lines = [dict(q, text='見本' if q['bbox_2d'][1] < 500 else 'Beispiel')
+                     for q in boxes(im)]
+            if im.width == 1440:        # the full-width read puts the end far too far right
+                lines[0]['bbox_2d'][2] = 900
+            return lines
+        im = picture((523, 934, 790, 840), (270, 1180, 880, 960))
+        self.assertAlmostEqual(self.centre(im, ask), 728.5, delta=2)
 
     def test_line_that_runs_to_the_frame_edge(self):
         self.assertAlmostEqual(self.centre(picture((10, 1400, 800, 850)), reader()), 705, delta=2)
@@ -154,6 +171,57 @@ class CheckTest(unittest.TestCase):
     def test_wrong_times_are_flagged(self):
         self.assertEqual(self.check(650, lambda t: self.frames(t - 0.5))['flags'],
                          ['starts early', 'ends early'])
+
+
+class FakeResponse(io.BytesIO):
+    def __init__(self, payload):
+        super().__init__(json.dumps(payload).encode())
+
+
+class ModelTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.endpoint = Path(folder.name) / 'endpoint.txt'
+        self.endpoint.write_text('URL: http://test/v1\nAPI key: k\n', encoding='utf-8')
+        self.chats = []         # (timeout, body) of each chat request
+
+    def start(self, chat):
+        """A Model on a fake server; chat() makes the answer to a chat request."""
+        def urlopen(req, timeout=None):
+            if req.full_url.endswith('/v1/models'):
+                return FakeResponse({'data': [{'id': 'test-model'}]})
+            self.chats.append((timeout, json.loads(req.data)))
+            return chat(req)
+        patch = mock.patch.object(cv.urllib.request, 'urlopen', urlopen)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return cv.Model(self.endpoint)
+
+    def test_the_reply_is_forced_to_have_a_line(self):
+        content = '[{"bbox_2d": [0, 0, 100, 50], "text": "One"}]'
+        model = self.start(lambda req: FakeResponse(
+            {'choices': [{'message': {'content': content}}]}))
+        self.assertEqual(model(Image.new('RGB', (64, 64))),
+                         [dict(bbox_2d=[0, 0, 100, 50], text='One')])
+        for _, body in self.chats:
+            self.assertEqual(body['model'], 'test-model')
+            self.assertEqual(body['chat_template_kwargs'], {'enable_thinking': False})
+            schema = body['response_format']['json_schema']['schema']
+            self.assertEqual((schema['minItems'], schema['maxItems']), (1, 12))
+            box = schema['items']['properties']['bbox_2d']
+            self.assertEqual((box['minItems'], box['maxItems']), (4, 4))
+
+    def test_startup_waits_for_a_server_that_still_has_to_load_the_model(self):
+        self.start(lambda req: FakeResponse({'choices': [{'message': {'content': '[]'}}]}))
+        self.assertEqual(len(self.chats), 1)
+        self.assertGreaterEqual(self.chats[0][0], 300)
+
+    def test_a_rejected_request_stops_the_run_at_startup(self):
+        def reject(req):
+            raise urllib.error.HTTPError(req.full_url, 400, 'Bad Request', {}, None)
+        with self.assertRaises(OSError):
+            self.start(reject)
 
 
 if __name__ == '__main__':
